@@ -25,6 +25,9 @@ data class ShiftData(
     val logoBlur: Float = 0f,        // размытие логотипа, dp
     val logoBias: Float = -0.55f,       // высота логотипа: -1 верх, 1 низ
     val cellAlpha: Float = 0.6f,       // плотность ячеек
+    val bgColor: Long? = null,         // цвет фона приложения, null — по теме
+    val weekdayTemplates: List<Int> = listOf(600, 615, 630, 645, 660),  // пн–пт: 10:00…11:00
+    val saturdayTemplates: List<Int> = listOf(300, 315, 330, 345, 360), // сб: 5:00…6:00
 )
 
 object ShiftStore {
@@ -46,6 +49,15 @@ object ShiftStore {
         ctx.getSharedPreferences("shifts", Context.MODE_PRIVATE).edit()
             .putString("data", json.encodeToString(ShiftData.serializer(), next)).apply()
         f.value = next
+    }
+
+    /** Резервная копия: все часы и настройки в JSON. */
+    fun exportJson(ctx: Context): String = json.encodeToString(ShiftData.serializer(), state(ctx).value)
+
+    fun importJson(ctx: Context, text: String): Boolean {
+        val d = runCatching { json.decodeFromString(ShiftData.serializer(), text) }.getOrNull() ?: return false
+        update(ctx) { cur -> d.copy(background = cur.background) }
+        return true
     }
 
     fun setDay(ctx: Context, date: LocalDate, minutes: Int?) = update(ctx) { d ->

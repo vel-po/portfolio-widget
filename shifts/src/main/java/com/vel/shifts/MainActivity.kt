@@ -58,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.widget.Toast
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalContentColor
@@ -147,7 +148,7 @@ fun ShiftsApp() {
     LaunchedEffect(data.background) { bg = if (data.background) loadBackground(ctx) else null }
 
     ShiftsTheme(data.theme) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize().background(data.bgColor?.let { Color(it.toInt()) } ?: MaterialTheme.colorScheme.background)) {
         val custom = bg
         if (custom != null) {
             Image(custom, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -341,6 +342,16 @@ fun EditDialog(date: LocalDate, data: ShiftData, onClose: () -> Unit) {
         title = { Text(title) },
         text = {
             Column {
+                val templates = if (date.dayOfWeek == DayOfWeek.SATURDAY) data.saturdayTemplates else data.weekdayTemplates
+                templates.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                        row.forEach { m ->
+                            OutlinedButton(onClick = { ShiftStore.setDay(ctx, date, m); onClose() }) {
+                                Text(Hours.clock(m), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
@@ -389,11 +400,47 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
             onBgChanged(true)
         }
     }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { it.write(ShiftStore.exportJson(ctx).toByteArray()) } != null
+            }.getOrDefault(false)
+            Toast.makeText(ctx, I18n.t(lang, if (ok) "saved" else "import_fail"), Toast.LENGTH_SHORT).show()
+        }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val text = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull()
+            val ok = text != null && ShiftStore.importJson(ctx, text)
+            Toast.makeText(ctx, I18n.t(lang, if (ok) "imported" else "import_fail"), Toast.LENGTH_SHORT).show()
+        }
+    }
+    var tplWeek by remember { mutableStateOf(data.weekdayTemplates.joinToString(", ") { Hours.clock(it).replace(':', '.') }) }
+    var tplSat by remember { mutableStateOf(data.saturdayTemplates.joinToString(", ") { Hours.clock(it).replace(':', '.') }) }
+    fun parseList(v: String): List<Int>? {
+        val items = v.split(',', ';', ' ').map { it.trim() }.filter { it.isNotEmpty() }
+        val parsed = items.map { Hours.parse(it) }
+        return if (parsed.isEmpty() || parsed.any { it == null }) null else parsed.filterNotNull().take(9)
+    }
+
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(I18n.t(lang, "settings")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(I18n.t(lang, "templates"), fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = tplWeek,
+                    onValueChange = { v -> tplWeek = v; parseList(v)?.let { l -> ShiftStore.update(ctx) { it.copy(weekdayTemplates = l) } } },
+                    label = { Text(I18n.t(lang, "tpl_week")) }, isError = parseList(tplWeek) == null,
+                )
+                OutlinedTextField(
+                    value = tplSat,
+                    onValueChange = { v -> tplSat = v; parseList(v)?.let { l -> ShiftStore.update(ctx) { it.copy(saturdayTemplates = l) } } },
+                    label = { Text(I18n.t(lang, "tpl_sat")) }, isError = parseList(tplSat) == null,
+                )
+                Text(I18n.t(lang, "tpl_hint"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
                 Text(I18n.t(lang, "language"), fontWeight = FontWeight.SemiBold)
                 I18n.languages.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 3.dp)) {
@@ -419,6 +466,10 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
                 Text(I18n.t(lang, "accent"), fontSize = 13.sp)
                 Swatches(lang, listOf(0xFFE8A33D, 0xFF1B3F72, 0xFF2E7D5B, 0xFF3A5FAD, 0xFFB3261E, 0xFF7B4BA8), data.accentColor) { c ->
                     ShiftStore.update(ctx) { it.copy(accentColor = c) }
+                }
+                Text(I18n.t(lang, "bg_color"), fontSize = 13.sp)
+                Swatches(lang, listOf(0xFFFFFFFF, 0xFFF3EFE6, 0xFFDCE6F2, 0xFF1B2A4A, 0xFF202124, 0xFF2E4A3A), data.bgColor) { c ->
+                    ShiftStore.update(ctx) { it.copy(bgColor = c) }
                 }
                 Text(I18n.t(lang, "cells") + ": " + (data.cellAlpha * 100).toInt() + "%", fontSize = 13.sp)
                 Slider(value = data.cellAlpha, onValueChange = { v -> ShiftStore.update(ctx) { it.copy(cellAlpha = v) } }, valueRange = 0.1f..1f)
@@ -457,6 +508,12 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
                     listOf("€", "zł", "₴", "$").forEach { c ->
                         TextButton(onClick = { currency = c; ShiftStore.update(ctx) { it.copy(currency = c) } }) { Text(c) }
                     }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(I18n.t(lang, "backup"), fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { exporter.launch("timesheet-vel-" + LocalDate.now() + ".json") }) { Text(I18n.t(lang, "export"), fontSize = 12.sp) }
+                    OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(I18n.t(lang, "import"), fontSize = 12.sp) }
                 }
             }
         },
