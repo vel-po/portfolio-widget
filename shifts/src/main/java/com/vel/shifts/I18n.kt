@@ -5,6 +5,7 @@ object I18n {
     val languages = listOf("ru" to "Русский", "uk" to "Українська", "pl" to "Polski", "en" to "English")
 
     private val ru = mapOf(
+        "logo" to "Логотип на фоне",
         "month_total" to "Отработано за месяц",
         "rate" to "Стоимость часа",
         "earned" to "Заработок за месяц",
@@ -26,6 +27,7 @@ object I18n {
         "today" to "Сегодня",
     )
     private val uk = mapOf(
+        "logo" to "Логотип на фоні",
         "month_total" to "Відпрацьовано за місяць",
         "rate" to "Вартість години",
         "earned" to "Заробіток за місяць",
@@ -47,6 +49,7 @@ object I18n {
         "today" to "Сьогодні",
     )
     private val pl = mapOf(
+        "logo" to "Logo w tle",
         "month_total" to "Przepracowano w miesiącu",
         "rate" to "Stawka za godzinę",
         "earned" to "Zarobek w miesiącu",
@@ -68,6 +71,7 @@ object I18n {
         "today" to "Dziś",
     )
     private val en = mapOf(
+        "logo" to "Logo in background",
         "month_total" to "Worked this month",
         "rate" to "Hourly rate",
         "earned" to "Earned this month",

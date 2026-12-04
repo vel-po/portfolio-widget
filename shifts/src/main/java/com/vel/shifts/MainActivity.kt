@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -57,6 +58,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -130,9 +134,17 @@ fun ShiftsApp() {
     LaunchedEffect(data.background) { bg = if (data.background) loadBackground(ctx) else null }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        bg?.let {
-            Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        val custom = bg
+        if (custom != null) {
+            Image(custom, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)))
+        } else if (data.logo) {
+            // Логотип за календарём: бледный и размытый, чтобы не мешал заполнять ячейки
+            Image(
+                painterResource(R.drawable.bg_logo), null,
+                Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 90.dp).blur(3.dp).alpha(0.22f),
+                contentScale = ContentScale.Fit,
+            )
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             // Шапка: месяц и год, стрелки, настройки
@@ -384,6 +396,10 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
                         ShiftStore.update(ctx) { it.copy(background = false) }
                         onBgChanged(false)
                     }) { Text(I18n.t(lang, "remove"), fontSize = 13.sp) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(I18n.t(lang, "logo"), modifier = Modifier.weight(1f))
+                    Switch(checked = data.logo, onCheckedChange = { v -> ShiftStore.update(ctx) { it.copy(logo = v) } })
                 }
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(

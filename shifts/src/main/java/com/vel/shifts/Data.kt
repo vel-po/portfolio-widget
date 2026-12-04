@@ -17,6 +17,7 @@ data class ShiftData(
     val currency: String = "€",
     val lang: String = "ru",
     val background: Boolean = false,
+    val logo: Boolean = true,          // логотип за календарём
 )
 
 object ShiftStore {
