@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Портфель</string>
+    <string name="widget_desc">Погода и ваши акции со скидкой к справедливой цене</string>
+</resources>
