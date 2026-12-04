@@ -18,6 +18,13 @@ data class ShiftData(
     val lang: String = "ru",
     val background: Boolean = false,
     val logo: Boolean = true,          // логотип за календарём
+    val theme: String = "system",      // system / light / dark
+    val textColor: Long? = null,       // цвет текста календаря, null — по теме
+    val accentColor: Long? = null,     // цвет значков, стрелок и воскресных итогов
+    val logoAlpha: Float = 0.6f,      // видимость логотипа
+    val logoBlur: Float = 0f,        // размытие логотипа, dp
+    val logoBias: Float = -0.55f,       // высота логотипа: -1 верх, 1 низ
+    val cellAlpha: Float = 0.6f,       // плотность ячеек
 )
 
 object ShiftStore {

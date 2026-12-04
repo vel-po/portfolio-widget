@@ -58,6 +58,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Slider
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.res.painterResource
@@ -85,20 +91,27 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { ShiftsTheme { ShiftsApp() } }
+        setContent { ShiftsApp() }
     }
 }
 
 @Composable
-fun ShiftsTheme(content: @Composable () -> Unit) {
+fun ShiftsTheme(mode: String, accent: Long? = null, text: Long? = null, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    val scheme = when {
+    val dark = when (mode) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    var scheme = when {
         Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         dark -> darkColorScheme()
         else -> lightColorScheme(primary = Color(0xFF3A5FAD))
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    if (accent != null) scheme = scheme.copy(primary = Color(accent.toInt()))
+    if (text != null) {
+        val c = Color(text.toInt())
+        scheme = scheme.copy(onBackground = c, onSurface = c, onSurfaceVariant = c.copy(alpha = 0.75f))
+    }
+    MaterialTheme(colorScheme = scheme) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
+    }
 }
 
 private const val CENTER = 1200 // страница текущего месяца; влево и вправо по 100 лет
@@ -133,6 +146,7 @@ fun ShiftsApp() {
     var bg by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(data.background) { bg = if (data.background) loadBackground(ctx) else null }
 
+    ShiftsTheme(data.theme) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val custom = bg
         if (custom != null) {
@@ -142,10 +156,12 @@ fun ShiftsApp() {
             // Логотип за календарём: бледный и размытый, чтобы не мешал заполнять ячейки
             Image(
                 painterResource(R.drawable.bg_logo), null,
-                Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 90.dp).blur(3.dp).alpha(0.22f),
+                Modifier.align(BiasAlignment(0f, data.logoBias)).fillMaxWidth().padding(24.dp)
+                    .blur(data.logoBlur.dp).alpha(data.logoAlpha),
                 contentScale = ContentScale.Fit,
             )
         }
+        ShiftsTheme(data.theme, data.accentColor, data.textColor) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             // Шапка: месяц и год, стрелки, настройки
             val shown = now.plusMonths((pager.currentPage - CENTER).toLong())
@@ -164,10 +180,12 @@ fun ShiftsApp() {
                 MonthPage(ym, data, onEdit = { editing = it })
             }
         }
+        }
     }
 
     editing?.let { date -> EditDialog(date, data, onClose = { editing = null }) }
     if (settings) SettingsDialog(data, onClose = { settings = false }, onBgChanged = { bg = if (it) loadBackground(ctx) else null })
+    }
 }
 
 fun monthTitle(ym: YearMonth, lang: String): String {
@@ -210,7 +228,7 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
                     Box(
                         Modifier.weight(1f).aspectRatio(0.72f).padding(1.5.dp)
                             .background(
-                                if (isSunday) sundayColor.copy(alpha = 0.14f) else cellBg.copy(alpha = if (inMonth) 0.85f else 0.35f),
+                                if (isSunday) sundayColor.copy(alpha = 0.14f) else cellBg.copy(alpha = if (inMonth) data.cellAlpha else data.cellAlpha * 0.45f),
                                 RoundedCornerShape(8.dp),
                             )
                             .border(if (isToday) 2.dp else 0.5.dp, if (isToday) sundayColor else line, RoundedCornerShape(8.dp))
@@ -269,7 +287,7 @@ fun MonthSummary(ym: YearMonth, data: ShiftData) {
     Surface(
         Modifier.fillMaxWidth().padding(top = 12.dp),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = (data.cellAlpha + 0.2f).coerceAtMost(1f)),
         tonalElevation = 2.dp,
     ) {
         Column(Modifier.padding(16.dp)) {
@@ -386,6 +404,33 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
                     }
                 }
                 Spacer(Modifier.height(12.dp))
+                Text(I18n.t(lang, "look"), fontWeight = FontWeight.SemiBold)
+                Text(I18n.t(lang, "theme"), fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("system" to "t_system", "light" to "t_light", "dark" to "t_dark").forEach { (code, key) ->
+                        if (data.theme == code) Button(onClick = {}) { Text(I18n.t(lang, key), fontSize = 11.sp) }
+                        else OutlinedButton(onClick = { ShiftStore.update(ctx) { it.copy(theme = code) } }) { Text(I18n.t(lang, key), fontSize = 11.sp) }
+                    }
+                }
+                Text(I18n.t(lang, "text_color"), fontSize = 13.sp)
+                Swatches(lang, listOf(0xFFFFFFFF, 0xFF000000, 0xFF1B2A4A, 0xFFE8A33D, 0xFF2E7D5B, 0xFFB3261E), data.textColor) { c ->
+                    ShiftStore.update(ctx) { it.copy(textColor = c) }
+                }
+                Text(I18n.t(lang, "accent"), fontSize = 13.sp)
+                Swatches(lang, listOf(0xFFE8A33D, 0xFF1B3F72, 0xFF2E7D5B, 0xFF3A5FAD, 0xFFB3261E, 0xFF7B4BA8), data.accentColor) { c ->
+                    ShiftStore.update(ctx) { it.copy(accentColor = c) }
+                }
+                Text(I18n.t(lang, "cells") + ": " + (data.cellAlpha * 100).toInt() + "%", fontSize = 13.sp)
+                Slider(value = data.cellAlpha, onValueChange = { v -> ShiftStore.update(ctx) { it.copy(cellAlpha = v) } }, valueRange = 0.1f..1f)
+                if (!data.background) {
+                    Text(I18n.t(lang, "logo_vis") + ": " + (data.logoAlpha * 100).toInt() + "%", fontSize = 13.sp)
+                    Slider(value = data.logoAlpha, onValueChange = { v -> ShiftStore.update(ctx) { it.copy(logoAlpha = v) } }, valueRange = 0.05f..1f)
+                    Text(I18n.t(lang, "logo_blur"), fontSize = 13.sp)
+                    Slider(value = data.logoBlur, onValueChange = { v -> ShiftStore.update(ctx) { it.copy(logoBlur = v) } }, valueRange = 0f..8f)
+                    Text(I18n.t(lang, "logo_pos"), fontSize = 13.sp)
+                    Slider(value = data.logoBias, onValueChange = { v -> ShiftStore.update(ctx) { it.copy(logoBias = v) } }, valueRange = -1f..1f)
+                }
+                Spacer(Modifier.height(12.dp))
                 Text(I18n.t(lang, "background"), fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
@@ -417,4 +462,22 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
         },
         confirmButton = { TextButton(onClick = onClose) { Text(I18n.t(lang, "close")) } },
     )
+}
+
+@Composable
+fun Swatches(lang: String, colors: List<Long>, selected: Long?, onPick: (Long?) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+        Box(
+            Modifier.size(30.dp).border(if (selected == null) 3.dp else 1.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                .clickable { onPick(null) },
+            contentAlignment = Alignment.Center,
+        ) { Text("A", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+        colors.forEach { c ->
+            Box(
+                Modifier.size(30.dp).background(Color(c.toInt()), CircleShape)
+                    .border(if (c == selected) 3.dp else 1.dp, if (c == selected) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape)
+                    .clickable { onPick(c) },
+            )
+        }
+    }
 }
