@@ -1,0 +1,100 @@
+package com.vel.shifts
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
+
+@Serializable
+data class ShiftData(
+    val minutes: Map<String, Int> = emptyMap(), // дата yyyy-MM-dd -> отработано минут
+    val rate: Double? = null,                   // стоимость часа
+    val currency: String = "€",
+    val lang: String = "ru",
+    val background: Boolean = false,
+)
+
+object ShiftStore {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private var flow: MutableStateFlow<ShiftData>? = null
+
+    @Synchronized
+    fun state(ctx: Context): StateFlow<ShiftData> {
+        flow?.let { return it }
+        val raw = ctx.getSharedPreferences("shifts", Context.MODE_PRIVATE).getString("data", null)
+        val d = raw?.let { runCatching { json.decodeFromString(ShiftData.serializer(), it) }.getOrNull() } ?: ShiftData()
+        return MutableStateFlow(d).also { flow = it }
+    }
+
+    @Synchronized
+    fun update(ctx: Context, change: (ShiftData) -> ShiftData) {
+        val f = state(ctx) as MutableStateFlow
+        val next = change(f.value)
+        ctx.getSharedPreferences("shifts", Context.MODE_PRIVATE).edit()
+            .putString("data", json.encodeToString(ShiftData.serializer(), next)).apply()
+        f.value = next
+    }
+
+    fun setDay(ctx: Context, date: LocalDate, minutes: Int?) = update(ctx) { d ->
+        val m = d.minutes.toMutableMap()
+        if (minutes == null || minutes <= 0) m.remove(date.toString()) else m[date.toString()] = minutes
+        d.copy(minutes = m)
+    }
+}
+
+object Hours {
+    /** «10.45», «10,45», «10:45» → 645 минут; «8» → 480. Минут должно быть меньше 60. */
+    fun parse(input: String): Int? {
+        val s = input.trim().replace(',', '.').replace(':', '.')
+        if (s.isEmpty()) return null
+        val parts = s.split('.')
+        val h = parts[0].ifEmpty { "0" }.toIntOrNull() ?: return null
+        val m = when (parts.size) {
+            1 -> 0
+            2 -> {
+                val raw = parts[1]
+                if (raw.isEmpty()) 0 else if (raw.length == 1) raw.toInt() * 10 else raw.take(2).toIntOrNull() ?: return null
+            }
+            else -> return null
+        }
+        if (h !in 0..24 || m !in 0..59) return null
+        val total = h * 60 + m
+        return if (total in 0..24 * 60) total else null
+    }
+
+    /** 645 → «10:45» */
+    fun clock(min: Int): String = "${min / 60}:${(min % 60).toString().padStart(2, '0')}"
+
+    /** 645 → «10,75» (в английском — «10.75») */
+    fun decimal(min: Int, lang: String): String {
+        val s = String.format(Locale.US, "%.2f", min / 60.0)
+        return if (lang == "en") s else s.replace('.', ',')
+    }
+
+    fun money(v: Double, currency: String, lang: String): String {
+        val s = String.format(Locale.US, "%,.2f", v)
+        val local = if (lang == "en") s else s.replace(',', ' ').replace('.', ',')
+        return "$local $currency"
+    }
+}
+
+object Weeks {
+    fun monday(d: LocalDate): LocalDate = d.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
+    /** Сумма за неделю, понедельник–суббота. */
+    fun weekTotal(data: ShiftData, anyDayOfWeek: LocalDate): Int {
+        val mon = monday(anyDayOfWeek)
+        return (0..5).sumOf { data.minutes[mon.plusDays(it.toLong()).toString()] ?: 0 }
+    }
+
+    fun monthTotal(data: ShiftData, year: Int, month: Int): Int =
+        data.minutes.entries.sumOf { (k, v) ->
+            val d = runCatching { LocalDate.parse(k) }.getOrNull()
+            if (d != null && d.year == year && d.monthValue == month) v else 0
+        }
+}

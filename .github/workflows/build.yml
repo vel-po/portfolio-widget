@@ -27,18 +27,26 @@ jobs:
         run: gradle assembleRelease -PversionCode=${{ github.run_number }} --no-daemon --stacktrace
 
       - name: Переименовать APK
-        run: cp app/build/outputs/apk/release/app-release.apk Portfolio.apk
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Portfolio.apk
+          cp shifts/build/outputs/apk/release/shifts-release.apk Shifts.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Portfolio-apk
-          path: Portfolio.apk
+          name: apk
+          path: |
+            Portfolio.apk
+            Shifts.apk
 
       - name: Выложить в Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Портфель 1.0.${{ github.run_number }}
-          body: Скачайте Portfolio.apk и установите на телефон.
-          files: Portfolio.apk
+          name: Сборка ${{ github.run_number }}
+          body: |
+            Portfolio.apk — виджет «Портфель и погода».
+            Shifts.apk — календарь смен.
+          files: |
+            Portfolio.apk
+            Shifts.apk
           make_latest: true

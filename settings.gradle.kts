@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "portfolio-widget"
 include(":app")
+include(":shifts")

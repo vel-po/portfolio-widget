@@ -1,0 +1,404 @@
+package com.vel.shifts
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import java.io.File
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.TextStyle
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { ShiftsTheme { ShiftsApp() } }
+    }
+}
+
+@Composable
+fun ShiftsTheme(content: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    val scheme = when {
+        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        dark -> darkColorScheme()
+        else -> lightColorScheme(primary = Color(0xFF3A5FAD))
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+private const val CENTER = 1200 // страница текущего месяца; влево и вправо по 100 лет
+
+private fun bgFile(ctx: Context) = File(ctx.filesDir, "background.jpg")
+
+private fun loadBackground(ctx: Context): ImageBitmap? =
+    runCatching { BitmapFactory.decodeFile(bgFile(ctx).absolutePath)?.asImageBitmap() }.getOrNull()
+
+private fun saveBackground(ctx: Context, uri: Uri): Boolean = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= 1200 && bounds.outHeight / (sample * 2) >= 1200) sample *= 2
+    val bmp = ctx.contentResolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    } ?: return false
+    bgFile(ctx).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    true
+}.getOrDefault(false)
+
+@Composable
+fun ShiftsApp() {
+    val ctx = LocalContext.current
+    val data by ShiftStore.state(ctx).collectAsState()
+    val lang = data.lang
+    val scope = rememberCoroutineScope()
+    val pager = rememberPagerState(initialPage = CENTER) { CENTER * 2 }
+    val now = YearMonth.now()
+    var editing by remember { mutableStateOf<LocalDate?>(null) }
+    var settings by remember { mutableStateOf(false) }
+    var bg by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(data.background) { bg = if (data.background) loadBackground(ctx) else null }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        bg?.let {
+            Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)))
+        }
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // Шапка: месяц и год, стрелки, настройки
+            val shown = now.plusMonths((pager.currentPage - CENTER).toLong())
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }) { Text("‹", fontSize = 28.sp) }
+                Text(
+                    monthTitle(shown, lang),
+                    modifier = Modifier.weight(1f).clickable { scope.launch { pager.animateScrollToPage(CENTER) } },
+                    textAlign = TextAlign.Center, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                )
+                TextButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }) { Text("›", fontSize = 28.sp) }
+                TextButton(onClick = { settings = true }) { Text("⚙", fontSize = 22.sp) }
+            }
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+                val ym = now.plusMonths((page - CENTER).toLong())
+                MonthPage(ym, data, onEdit = { editing = it })
+            }
+        }
+    }
+
+    editing?.let { date -> EditDialog(date, data, onClose = { editing = null }) }
+    if (settings) SettingsDialog(data, onClose = { settings = false }, onBgChanged = { bg = if (it) loadBackground(ctx) else null })
+}
+
+fun monthTitle(ym: YearMonth, lang: String): String {
+    val name = ym.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale(lang))
+    return name.replaceFirstChar { it.titlecase(Locale(lang)) } + " " + ym.year
+}
+
+@Composable
+fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
+    val lang = data.lang
+    val today = LocalDate.now()
+    val first = ym.atDay(1)
+    val start = Weeks.monday(first)
+    val last = ym.atEndOfMonth()
+    val weeks = ((last.toEpochDay() - start.toEpochDay()) / 7 + 1).toInt()
+    val sundayColor = MaterialTheme.colorScheme.primary
+    val cellBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+    val line = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
+        // Дни недели
+        Row(Modifier.fillMaxWidth()) {
+            DayOfWeek.values().forEach { dow ->
+                Text(
+                    dow.getDisplayName(TextStyle.SHORT_STANDALONE, Locale(lang)).replaceFirstChar { it.titlecase(Locale(lang)) },
+                    modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                    textAlign = TextAlign.Center, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (dow == DayOfWeek.SUNDAY) sundayColor else MaterialTheme.colorScheme.onBackground,
+                )
+            }
+        }
+        // Недели
+        for (w in 0 until weeks) {
+            Row(Modifier.fillMaxWidth()) {
+                for (d in 0..6) {
+                    val date = start.plusDays((w * 7 + d).toLong())
+                    val inMonth = date.month == ym.month
+                    val isSunday = d == 6
+                    val isToday = date == today
+                    Box(
+                        Modifier.weight(1f).aspectRatio(0.72f).padding(1.5.dp)
+                            .background(
+                                if (isSunday) sundayColor.copy(alpha = 0.14f) else cellBg.copy(alpha = if (inMonth) 0.85f else 0.35f),
+                                RoundedCornerShape(8.dp),
+                            )
+                            .border(if (isToday) 2.dp else 0.5.dp, if (isToday) sundayColor else line, RoundedCornerShape(8.dp))
+                            .clickable(enabled = inMonth && !isSunday) { onEdit(date) }
+                            .padding(3.dp),
+                    ) {
+                        Text(
+                            date.dayOfMonth.toString(),
+                            fontSize = 12.sp,
+                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (inMonth) 1f else 0.4f),
+                            modifier = Modifier.align(Alignment.TopStart),
+                        )
+                        if (isSunday) {
+                            val total = Weeks.weekTotal(data, date)
+                            if (total > 0) {
+                                Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Σ", fontSize = 10.sp, color = sundayColor)
+                                    Text(Hours.clock(total), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = sundayColor)
+                                    Text(Hours.decimal(total, lang), fontSize = 10.sp, color = sundayColor)
+                                    data.rate?.let {
+                                        Text(
+                                            Hours.money(total / 60.0 * it, data.currency, lang).replace(",00 ", " ").replace(".00 ", " "),
+                                            fontSize = 8.sp, color = sundayColor, maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (inMonth) {
+                            data.minutes[date.toString()]?.let { m ->
+                                Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(Hours.clock(m), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text(Hours.decimal(m, lang), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Итоги месяца и стоимость часа
+        MonthSummary(ym, data)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+fun MonthSummary(ym: YearMonth, data: ShiftData) {
+    val ctx = LocalContext.current
+    val lang = data.lang
+    val total = Weeks.monthTotal(data, ym.year, ym.monthValue)
+    val days = data.minutes.keys.count { k -> runCatching { YearMonth.from(LocalDate.parse(k)) == ym }.getOrDefault(false) }
+    var rateText by remember(ym) { mutableStateOf(data.rate?.let { trimRate(it) } ?: "") }
+
+    Surface(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+        tonalElevation = 2.dp,
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(I18n.t(lang, "month_total"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(Hours.clock(total), fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(12.dp))
+                Text(Hours.decimal(total, lang), fontSize = 20.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 3.dp))
+            }
+            Text("${I18n.t(lang, "days")}: $days", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = rateText,
+                onValueChange = { v ->
+                    rateText = v
+                    val r = v.trim().replace(',', '.').toDoubleOrNull()
+                    if (v.isBlank() || r != null) ShiftStore.update(ctx) { it.copy(rate = r) }
+                },
+                label = { Text(I18n.t(lang, "rate") + " (" + data.currency + ")") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            data.rate?.let { r ->
+                Spacer(Modifier.height(10.dp))
+                Text(I18n.t(lang, "earned"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(Hours.money(total / 60.0 * r, data.currency, lang), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+private fun trimRate(v: Double): String =
+    if (v == Math.floor(v)) v.toLong().toString() else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+
+@Composable
+fun EditDialog(date: LocalDate, data: ShiftData, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val lang = data.lang
+    val existing = data.minutes[date.toString()]
+    var text by remember { mutableStateOf(existing?.let { "${it / 60}.${(it % 60).toString().padStart(2, '0')}" } ?: "") }
+    val parsed = Hours.parse(text)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val title = date.dayOfMonth.toString() + " " +
+        date.month.getDisplayName(TextStyle.FULL, Locale(lang)) + ", " +
+        date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale(lang))
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text(I18n.t(lang, "enter")) },
+                    placeholder = { Text("10.45") },
+                    singleLine = true,
+                    isError = text.isNotBlank() && parsed == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+                Spacer(Modifier.height(8.dp))
+                if (text.isNotBlank() && parsed == null) {
+                    Text(I18n.t(lang, "invalid"), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                } else if (parsed != null) {
+                    Text("${Hours.clock(parsed)}  =  ${Hours.decimal(parsed, lang)}  ·  $parsed min", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Text(I18n.t(lang, "hint"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = parsed != null || text.isBlank(), onClick = {
+                ShiftStore.setDay(ctx, date, parsed)
+                onClose()
+            }) { Text(I18n.t(lang, "save")) }
+        },
+        dismissButton = {
+            Row {
+                if (existing != null) TextButton(onClick = { ShiftStore.setDay(ctx, date, null); onClose() }) {
+                    Text(I18n.t(lang, "delete"), color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(onClick = onClose) { Text(I18n.t(lang, "cancel")) }
+            }
+        },
+    )
+}
+
+@Composable
+fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val lang = data.lang
+    var currency by remember { mutableStateOf(data.currency) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null && saveBackground(ctx, uri)) {
+            ShiftStore.update(ctx) { it.copy(background = true) }
+            onBgChanged(true)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(I18n.t(lang, "settings")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(I18n.t(lang, "language"), fontWeight = FontWeight.SemiBold)
+                I18n.languages.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 3.dp)) {
+                        row.forEach { (code, name) ->
+                            if (code == lang) Button(onClick = {}) { Text(name, fontSize = 13.sp) }
+                            else OutlinedButton(onClick = { ShiftStore.update(ctx) { it.copy(lang = code) } }) { Text(name, fontSize = 13.sp) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(I18n.t(lang, "background"), fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                        Text(I18n.t(lang, "choose"), fontSize = 13.sp)
+                    }
+                    if (data.background) OutlinedButton(onClick = {
+                        bgFile(ctx).delete()
+                        ShiftStore.update(ctx) { it.copy(background = false) }
+                        onBgChanged(false)
+                    }) { Text(I18n.t(lang, "remove"), fontSize = 13.sp) }
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = currency,
+                    onValueChange = { v -> currency = v.take(4); ShiftStore.update(ctx) { it.copy(currency = v.take(4).ifBlank { "€" }) } },
+                    label = { Text(I18n.t(lang, "currency")) },
+                    singleLine = true,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("€", "zł", "₴", "$").forEach { c ->
+                        TextButton(onClick = { currency = c; ShiftStore.update(ctx) { it.copy(currency = c) } }) { Text(c) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(I18n.t(lang, "close")) } },
+    )
+}

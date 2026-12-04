@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Shifts" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF7F8FC</item>
+    </style>
+    <color name="launcher_bg">#FF2E7D5B</color>
+</resources>
