@@ -327,7 +327,21 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
                     }
                 }
             }
+            if (data.totalMode == "weeks") {
+                Weeks.periodEndingAt(start.plusDays((w * 7).toLong()))?.let { p ->
+                    val t = Weeks.sumRange(data, p.start, p.end)
+                    Text(
+                        "Σ ${p.weeks} ${I18n.t(lang, "week")} (${if (p.weeks == 1) p.firstWeek.toString() else "${p.firstWeek}–${p.lastWeek}"}): " +
+                            "${Hours.clock(t)} · ${Hours.decimal(t, lang)}" + (data.rate?.let { " · " + Hours.money(Hours.earn(t, it), data.currency, lang) } ?: ""),
+                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp, bottom = 6.dp)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
         }
+
 
         // Итоги месяца и стоимость часа
         MonthSummary(ym, data)
@@ -363,6 +377,17 @@ fun MonthSummary(ym: YearMonth, data: ShiftData) {
                     (if (data.totalMode == "weeks") Weeks.periodLabel(ym)?.let { "\n" + I18n.t(lang, "week") + ": " + it } ?: "" else ""),
                 fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (data.totalMode == "weeks") {
+                Weeks.periodsFor(ym).forEach { p ->
+                    val t = Weeks.sumRange(data, p.start, p.end)
+                    Text(
+                        "${if (p.weeks == 1) p.firstWeek.toString() else "${p.firstWeek}–${p.lastWeek}"} · " +
+                            String.format(Locale.US, "%02d.%02d–%02d.%02d", p.start.dayOfMonth, p.start.monthValue, p.end.dayOfMonth, p.end.monthValue) +
+                            ":  ${Hours.clock(t)} · ${Hours.decimal(t, lang)}",
+                        fontSize = 13.sp,
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(Hours.clock(total), fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(12.dp))

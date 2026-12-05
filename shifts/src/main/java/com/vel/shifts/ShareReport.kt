@@ -89,7 +89,12 @@ object ShareReport {
             }
             if (day.dayOfWeek == DayOfWeek.SUNDAY || day == to) {
                 val w = Weeks.weekTotal(data, if (day.dayOfWeek == DayOfWeek.SUNDAY) day.minusDays(1) else day)
-                if (w > 0) sb.append("Σ ${I18n.t(lang, "week")}: ${Hours.clock(w)} (${Hours.decimal(w, lang)})\n\n")
+                if (w > 0) sb.append("Σ ${I18n.t(lang, "week")}: ${Hours.clock(w)} (${Hours.decimal(w, lang)})\n")
+                if (data.totalMode == "weeks") Weeks.periodEndingAt(Weeks.monday(day))?.let { p ->
+                    val t = Weeks.sumRange(data, p.start, p.end)
+                    sb.append("ΣΣ ${p.weeks} ${I18n.t(lang, "week")} (${p.firstWeek}–${p.lastWeek}): ${Hours.clock(t)} (${Hours.decimal(t, lang)})\n")
+                }
+                sb.append("\n")
             }
             day = day.plusDays(1)
         }

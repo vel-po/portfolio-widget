@@ -161,39 +161,52 @@ object Weeks {
 
     fun isoWeek(d: LocalDate): Int = d.get(iso.weekOfWeekBasedYear())
 
-    private fun weeksInYear(year: Int): Int =
+    fun weeksInYear(year: Int): Int =
         LocalDate.of(year, 12, 28).get(iso.weekOfWeekBasedYear()) // 28 декабря всегда в последней неделе
+
+    fun weekYear(d: LocalDate): Int = d.get(iso.weekBasedYear())
 
     private fun mondayOfWeek(year: Int, week: Int): LocalDate =
         LocalDate.of(year, 1, 4).with(iso.weekOfWeekBasedYear(), week.toLong()).with(DayOfWeek.MONDAY)
 
-    data class Period(val year: Int, val number: Int, val start: LocalDate, val end: LocalDate, val firstWeek: Int, val lastWeek: Int)
+    data class Period(val year: Int, val number: Int, val start: LocalDate, val end: LocalDate, val firstWeek: Int, val lastWeek: Int) {
+        val weeks get() = lastWeek - firstWeek + 1
+    }
 
+    /** Блок из 4 недель подряд: 1–4, 5–8 … 49–52. 53-я неделя (если есть) — отдельный блок 14. */
     fun periodRange(year: Int, number: Int): Period {
         val firstWeek = (number - 1) * 4 + 1
-        val lastWeek = if (number == 13) weeksInYear(year) else number * 4 // 53-я неделя входит в 13-й период
+        val lastWeek = minOf(number * 4, weeksInYear(year))
         return Period(year, number, mondayOfWeek(year, firstWeek), mondayOfWeek(year, lastWeek).plusDays(6), firstWeek, lastWeek)
     }
 
-    /** Периоды, середина которых приходится на этот месяц (обычно один, иногда два). */
+    private fun blocksOf(year: Int): List<Period> =
+        (1..(if (weeksInYear(year) == 53) 14 else 13)).map { periodRange(year, it) }
+
+    /** Блоки, которые заканчиваются в этом месяце: каждый блок считается ровно один раз. */
     fun periodsFor(ym: YearMonth): List<Period> =
-        (ym.year - 1..ym.year + 1).flatMap { y -> (1..13).map { periodRange(y, it) } }
-            .filter { p ->
-                val days = p.end.toEpochDay() - p.start.toEpochDay() + 1
-                YearMonth.from(p.start.plusDays(days / 2)) == ym
-            }
+        (ym.year - 1..ym.year + 1).flatMap { blocksOf(it) }
+            .filter { YearMonth.from(it.end) == ym }
             .sortedBy { it.start }
 
-    /** Номер недели внутри периода (1–4, для 53-й недели — 5). */
-    fun weekInPeriod(monday: LocalDate): Int {
+    /** Блок, который заканчивается на неделе с этим понедельником (или null). */
+    fun periodEndingAt(monday: LocalDate): Period? {
         val w = isoWeek(monday)
-        return if (w == 53) 5 else (w - 1) % 4 + 1
+        val y = weekYear(monday)
+        return if (w % 4 == 0 || w == weeksInYear(y)) periodRange(y, (w - 1) / 4 + 1) else null
     }
+
+    /** Сумма минут за пн–сб в диапазоне дат. */
+    fun sumRange(data: ShiftData, from: LocalDate, to: LocalDate): Int =
+        data.minutes.entries.sumOf { (k, v) ->
+            val d = runCatching { LocalDate.parse(k) }.getOrNull()
+            if (d != null && !d.isBefore(from) && !d.isAfter(to) && d.dayOfWeek != DayOfWeek.SUNDAY) v else 0
+        }
 
     fun periodLabel(ym: YearMonth): String? {
         val ps = periodsFor(ym)
         if (ps.isEmpty()) return null
-        return ps.joinToString(" + ") { "P${it.number} (${it.firstWeek}–${it.lastWeek})" }
+        return ps.joinToString(" + ") { if (it.firstWeek == it.lastWeek) "${it.firstWeek}" else "${it.firstWeek}–${it.lastWeek}" }
     }
 
     /** Период итога по выбранному режиму. */
