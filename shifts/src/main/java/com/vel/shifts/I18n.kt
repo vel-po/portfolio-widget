@@ -5,6 +5,15 @@ object I18n {
     val languages = listOf("ru" to "Русский", "uk" to "Українська", "pl" to "Polski", "en" to "English")
 
     private val ru = mapOf(
+        "ip" to "Интеллектуальная собственность Vel-O",
+        "enter_pin" to "Введите пароль",
+        "unlock" to "Открыть",
+        "wrong_pin" to "Неверный пароль",
+        "pin" to "Пароль",
+        "old_pin" to "Текущий пароль",
+        "new_pin" to "Новый пароль",
+        "change_pin" to "Сменить пароль",
+        "pin_changed" to "Пароль изменён",
         "as_pdf" to "PDF",
         "save_pdf" to "Сохранить PDF",
         "share" to "Поделиться",
@@ -67,6 +76,15 @@ object I18n {
         "today" to "Сегодня",
     )
     private val uk = mapOf(
+        "ip" to "Інтелектуальна власність Vel-O",
+        "enter_pin" to "Введіть пароль",
+        "unlock" to "Відкрити",
+        "wrong_pin" to "Невірний пароль",
+        "pin" to "Пароль",
+        "old_pin" to "Поточний пароль",
+        "new_pin" to "Новий пароль",
+        "change_pin" to "Змінити пароль",
+        "pin_changed" to "Пароль змінено",
         "as_pdf" to "PDF",
         "save_pdf" to "Зберегти PDF",
         "share" to "Поділитися",
@@ -129,6 +147,15 @@ object I18n {
         "today" to "Сьогодні",
     )
     private val pl = mapOf(
+        "ip" to "Własność intelektualna Vel-O",
+        "enter_pin" to "Wpisz hasło",
+        "unlock" to "Otwórz",
+        "wrong_pin" to "Błędne hasło",
+        "pin" to "Hasło",
+        "old_pin" to "Obecne hasło",
+        "new_pin" to "Nowe hasło",
+        "change_pin" to "Zmień hasło",
+        "pin_changed" to "Hasło zmienione",
         "as_pdf" to "PDF",
         "save_pdf" to "Zapisz PDF",
         "share" to "Udostępnij",
@@ -191,6 +218,15 @@ object I18n {
         "today" to "Dziś",
     )
     private val en = mapOf(
+        "ip" to "Intellectual property of Vel-O",
+        "enter_pin" to "Enter password",
+        "unlock" to "Open",
+        "wrong_pin" to "Wrong password",
+        "pin" to "Password",
+        "old_pin" to "Current password",
+        "new_pin" to "New password",
+        "change_pin" to "Change password",
+        "pin_changed" to "Password changed",
         "as_pdf" to "PDF",
         "save_pdf" to "Save PDF",
         "share" to "Share",

@@ -58,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import android.Manifest
 import android.widget.Toast
 import androidx.compose.ui.BiasAlignment
@@ -107,6 +108,7 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         val ym = intent.getStringExtra(Backup.EXTRA_SEND) ?: return
         intent.removeExtra(Backup.EXTRA_SEND)
+        if (!Lock.unlocked) { Lock.pendingBackup = ym; return }
         val month = runCatching { YearMonth.parse(ym) }.getOrElse { YearMonth.now() }
         runCatching { Backup.sendEmail(this, ShiftStore.state(this).value, month) }
     }
@@ -163,6 +165,21 @@ fun ShiftsApp() {
     var sharing by remember { mutableStateOf<YearMonth?>(null) }
     var bg by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(data.background) { bg = if (data.background) loadBackground(ctx) else null }
+
+    var unlocked by remember { mutableStateOf(Lock.unlocked) }
+    if (!unlocked) {
+        ShiftsTheme(data.theme) {
+            LockScreen(data) {
+                Lock.unlocked = true
+                unlocked = true
+                Lock.pendingBackup?.let { p ->
+                    Lock.pendingBackup = null
+                    runCatching { Backup.sendEmail(ctx, data, YearMonth.parse(p)) }
+                }
+            }
+        }
+        return
+    }
 
     ShiftsTheme(data.theme) {
     Box(Modifier.fillMaxSize().background(data.bgColor?.let { Color(it.toInt()) } ?: MaterialTheme.colorScheme.background)) {
@@ -442,6 +459,8 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
         }
     }
     var email by remember { mutableStateOf(data.backupEmail) }
+    var oldPin by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var tplWeek by remember { mutableStateOf(data.weekdayTemplates.joinToString(", ") { Hours.clock(it).replace(':', '.') }) }
     var tplSat by remember { mutableStateOf(data.saturdayTemplates.joinToString(", ") { Hours.clock(it).replace(':', '.') }) }
@@ -456,6 +475,29 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
         title = { Text(I18n.t(lang, "settings")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(I18n.t(lang, "change_pin"), fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = oldPin, onValueChange = { oldPin = it.take(12) },
+                    label = { Text(I18n.t(lang, "old_pin")) }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                )
+                OutlinedTextField(
+                    value = newPin, onValueChange = { newPin = it.take(12) },
+                    label = { Text(I18n.t(lang, "new_pin")) }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                )
+                OutlinedButton(enabled = newPin.length >= 4, onClick = {
+                    if (Lock.check(data, oldPin)) {
+                        ShiftStore.update(ctx) { it.copy(pinHash = Lock.hash(newPin)) }
+                        oldPin = ""; newPin = ""
+                        Toast.makeText(ctx, I18n.t(lang, "pin_changed"), Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(ctx, I18n.t(lang, "wrong_pin"), Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text(I18n.t(lang, "change_pin"), fontSize = 12.sp) }
+                Spacer(Modifier.height(12.dp))
                 Text(I18n.t(lang, "templates"), fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
                     value = tplWeek,
@@ -629,4 +671,49 @@ fun ShareDialog(ym: YearMonth, data: ShiftData, onClose: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onClose) { Text(I18n.t(lang, "close")) } },
     )
+}
+
+@Composable
+fun LockScreen(data: ShiftData, onUnlock: () -> Unit) {
+    val lang = data.lang
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    fun tryOpen() {
+        if (Lock.check(data, pin)) onUnlock() else { error = true; pin = "" }
+    }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+        Image(
+            painterResource(R.drawable.bg_logo), null,
+            Modifier.align(BiasAlignment(0f, -0.75f)).fillMaxWidth().padding(48.dp).alpha(0.35f),
+            contentScale = ContentScale.Fit,
+        )
+        Column(
+            Modifier.align(Alignment.Center).fillMaxWidth().padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("🔒", fontSize = 44.sp)
+            Spacer(Modifier.height(12.dp))
+            Text(I18n.t(lang, "ip"), fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(6.dp))
+            Text(I18n.t(lang, "enter_pin"), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(20.dp))
+            OutlinedTextField(
+                value = pin,
+                onValueChange = { pin = it.take(12); error = false },
+                label = { Text(I18n.t(lang, "pin")) },
+                singleLine = true,
+                isError = error,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+            if (error) Text(I18n.t(lang, "wrong_pin"), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = { tryOpen() }, enabled = pin.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text(I18n.t(lang, "unlock"), fontSize = 17.sp)
+            }
+        }
+    }
 }

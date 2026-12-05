@@ -32,7 +32,22 @@ data class ShiftData(
     val backupEmail: String = "",
     val backupFreq: String = "off",      // off / week (воскресенье) / month (1-е число)
     val lastBackupKey: String? = null,
+    val pinHash: String? = null,         // хеш пароля; null — пароль по умолчанию
 )
+
+/** Блокировка паролем при открытии. Пароль хранится только в виде хеша. */
+object Lock {
+    const val DEFAULT_PIN = "2407"
+    var unlocked = false                 // до закрытия приложения
+    var pendingBackup: String? = null    // письмо из уведомления ждёт ввода пароля
+
+    fun hash(pin: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(("vel-o:" + pin.trim()).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    fun check(d: ShiftData, pin: String): Boolean = hash(pin) == (d.pinHash ?: hash(DEFAULT_PIN))
+}
 
 object ShiftStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
