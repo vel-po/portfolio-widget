@@ -245,7 +245,7 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
         // Дни недели
         Row(Modifier.fillMaxWidth()) {
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(18.dp))
             DayOfWeek.values().forEach { dow ->
                 Text(
                     dow.getDisplayName(TextStyle.SHORT_STANDALONE, Locale(lang)).replaceFirstChar { it.titlecase(Locale(lang)) },
@@ -260,8 +260,8 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 // Номер недели на листе: маленький и бледный
                 Text(
-                    if (data.totalMode == "weeks") Weeks.weekInPeriod(start.plusDays((w * 7).toLong())).toString() else (w + 1).toString(),
-                    modifier = Modifier.width(14.dp),
+                    Weeks.isoWeek(start.plusDays((w * 7).toLong())).toString(), // сквозной номер недели в году
+                    modifier = Modifier.width(18.dp),
                     textAlign = TextAlign.Center,
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
