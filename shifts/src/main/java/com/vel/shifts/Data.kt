@@ -28,6 +28,10 @@ data class ShiftData(
     val bgColor: Long? = null,         // цвет фона приложения, null — по теме
     val weekdayTemplates: List<Int> = listOf(600, 615, 630, 645, 660),  // пн–пт: 10:00…11:00
     val saturdayTemplates: List<Int> = listOf(300, 315, 330, 345, 360), // сб: 5:00…6:00
+    val filledColor: Long = 0xFF2EB85C,  // цвет заполненных дней
+    val backupEmail: String = "",
+    val backupFreq: String = "off",      // off / week (воскресенье) / month (1-е число)
+    val lastBackupKey: String? = null,
 )
 
 object ShiftStore {
@@ -95,6 +99,11 @@ object Hours {
         val s = String.format(Locale.US, "%.2f", min / 60.0)
         return if (lang == "en") s else s.replace('.', ',')
     }
+
+    /** Заработок с точным округлением до цента (половина цента — вверх). */
+    fun earn(minutes: Int, rate: Double): Double =
+        java.math.BigDecimal(minutes).multiply(java.math.BigDecimal.valueOf(rate))
+            .divide(java.math.BigDecimal(60), 2, java.math.RoundingMode.HALF_UP).toDouble()
 
     fun money(v: Double, currency: String, lang: String): String {
         val s = String.format(Locale.US, "%,.2f", v)

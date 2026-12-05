@@ -58,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.Manifest
 import android.widget.Toast
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.runtime.CompositionLocalProvider
@@ -92,7 +93,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Backup.schedule(this)
+        handleIntent(intent)
         setContent { ShiftsApp() }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: android.content.Intent?) {
+        if (intent == null) return
+        val ym = intent.getStringExtra(Backup.EXTRA_SEND) ?: return
+        intent.removeExtra(Backup.EXTRA_SEND)
+        val month = runCatching { YearMonth.parse(ym) }.getOrElse { YearMonth.now() }
+        runCatching { Backup.sendEmail(this, ShiftStore.state(this).value, month) }
     }
 }
 
@@ -144,6 +160,7 @@ fun ShiftsApp() {
     val now = YearMonth.now()
     var editing by remember { mutableStateOf<LocalDate?>(null) }
     var settings by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf<YearMonth?>(null) }
     var bg by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(data.background) { bg = if (data.background) loadBackground(ctx) else null }
 
@@ -174,6 +191,7 @@ fun ShiftsApp() {
                     textAlign = TextAlign.Center, fontSize = 22.sp, fontWeight = FontWeight.Bold,
                 )
                 TextButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }) { Text("›", fontSize = 28.sp) }
+                TextButton(onClick = { sharing = shown }) { Text("📤", fontSize = 20.sp) }
                 TextButton(onClick = { settings = true }) { Text("⚙", fontSize = 22.sp) }
             }
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
@@ -185,6 +203,7 @@ fun ShiftsApp() {
     }
 
     editing?.let { date -> EditDialog(date, data, onClose = { editing = null }) }
+    sharing?.let { ym -> ShareDialog(ym, data, onClose = { sharing = null }) }
     if (settings) SettingsDialog(data, onClose = { settings = false }, onBgChanged = { bg = if (it) loadBackground(ctx) else null })
     }
 }
@@ -229,7 +248,11 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
                     Box(
                         Modifier.weight(1f).aspectRatio(0.72f).padding(1.5.dp)
                             .background(
-                                if (isSunday) sundayColor.copy(alpha = 0.14f) else cellBg.copy(alpha = if (inMonth) data.cellAlpha else data.cellAlpha * 0.45f),
+                                when {
+                                    isSunday -> sundayColor.copy(alpha = 0.14f)
+                                    inMonth && data.minutes.containsKey(date.toString()) -> Color(data.filledColor.toInt()).copy(alpha = 0.30f)
+                                    else -> cellBg.copy(alpha = if (inMonth) data.cellAlpha else data.cellAlpha * 0.45f)
+                                },
                                 RoundedCornerShape(8.dp),
                             )
                             .border(if (isToday) 2.dp else 0.5.dp, if (isToday) sundayColor else line, RoundedCornerShape(8.dp))
@@ -243,6 +266,9 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (inMonth) 1f else 0.4f),
                             modifier = Modifier.align(Alignment.TopStart),
                         )
+                        if (inMonth && !isSunday && data.minutes.containsKey(date.toString())) {
+                            Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(7.dp).background(Color(data.filledColor.toInt()), CircleShape))
+                        }
                         if (isSunday) {
                             val total = Weeks.weekTotal(data, date)
                             if (total > 0) {
@@ -252,7 +278,7 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
                                     Text(Hours.decimal(total, lang), fontSize = 10.sp, color = sundayColor)
                                     data.rate?.let {
                                         Text(
-                                            Hours.money(total / 60.0 * it, data.currency, lang).replace(",00 ", " ").replace(".00 ", " "),
+                                            Hours.money(Hours.earn(total, it), data.currency, lang).replace(",00 ", " ").replace(".00 ", " "),
                                             fontSize = 8.sp, color = sundayColor, maxLines = 1,
                                         )
                                     }
@@ -315,7 +341,7 @@ fun MonthSummary(ym: YearMonth, data: ShiftData) {
             data.rate?.let { r ->
                 Spacer(Modifier.height(10.dp))
                 Text(I18n.t(lang, "earned"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(Hours.money(total / 60.0 * r, data.currency, lang), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text(Hours.money(Hours.earn(total, r), data.currency, lang), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -415,6 +441,8 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
             Toast.makeText(ctx, I18n.t(lang, if (ok) "imported" else "import_fail"), Toast.LENGTH_SHORT).show()
         }
     }
+    var email by remember { mutableStateOf(data.backupEmail) }
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var tplWeek by remember { mutableStateOf(data.weekdayTemplates.joinToString(", ") { Hours.clock(it).replace(':', '.') }) }
     var tplSat by remember { mutableStateOf(data.saturdayTemplates.joinToString(", ") { Hours.clock(it).replace(':', '.') }) }
     fun parseList(v: String): List<Int>? {
@@ -467,6 +495,10 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
                 Swatches(lang, listOf(0xFFE8A33D, 0xFF1B3F72, 0xFF2E7D5B, 0xFF3A5FAD, 0xFFB3261E, 0xFF7B4BA8), data.accentColor) { c ->
                     ShiftStore.update(ctx) { it.copy(accentColor = c) }
                 }
+                Text(I18n.t(lang, "filled_color"), fontSize = 13.sp)
+                Swatches(lang, listOf(0xFF2EB85C, 0xFFE8A33D, 0xFF3A5FAD, 0xFFB3261E, 0xFF7B4BA8, 0xFF00897B), data.filledColor) { c ->
+                    ShiftStore.update(ctx) { it.copy(filledColor = c ?: 0xFF2EB85C) }
+                }
                 Text(I18n.t(lang, "bg_color"), fontSize = 13.sp)
                 Swatches(lang, listOf(0xFFFFFFFF, 0xFFF3EFE6, 0xFFDCE6F2, 0xFF1B2A4A, 0xFF202124, 0xFF2E4A3A), data.bgColor) { c ->
                     ShiftStore.update(ctx) { it.copy(bgColor = c) }
@@ -515,6 +547,27 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
                     OutlinedButton(onClick = { exporter.launch("timesheet-vel-" + LocalDate.now() + ".json") }) { Text(I18n.t(lang, "export"), fontSize = 12.sp) }
                     OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(I18n.t(lang, "import"), fontSize = 12.sp) }
                 }
+                Spacer(Modifier.height(12.dp))
+                Text(I18n.t(lang, "email_backup"), fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { v -> email = v; ShiftStore.update(ctx) { it.copy(backupEmail = v.trim()) } },
+                    label = { Text(I18n.t(lang, "email")) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("off" to "freq_off", "week" to "freq_week", "month" to "freq_month").forEach { (code, key) ->
+                        val pick = {
+                            ShiftStore.update(ctx) { it.copy(backupFreq = code) }
+                            if (code != "off" && Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (data.backupFreq == code) Button(onClick = {}) { Text(I18n.t(lang, key), fontSize = 11.sp) }
+                        else OutlinedButton(onClick = pick) { Text(I18n.t(lang, key), fontSize = 11.sp) }
+                    }
+                }
+                Text(I18n.t(lang, "email_hint"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = { Backup.sendEmail(ctx, data, YearMonth.now()) }) { Text(I18n.t(lang, "send_now"), fontSize = 12.sp) }
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text(I18n.t(lang, "close")) } },
@@ -537,4 +590,43 @@ fun Swatches(lang: String, colors: List<Long>, selected: Long?, onPick: (Long?) 
             )
         }
     }
+}
+
+@Composable
+fun ShareDialog(ym: YearMonth, data: ShiftData, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val lang = data.lang
+    var withMoney by remember { mutableStateOf(false) }
+    val pdfSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { ShareReport.writePdf(ctx, data, ym, withMoney, it) } != null
+            }.getOrDefault(false)
+            Toast.makeText(ctx, I18n.t(lang, if (ok) "saved" else "import_fail"), Toast.LENGTH_SHORT).show()
+            onClose()
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(I18n.t(lang, "share") + " · " + monthTitle(ym, lang)) },
+        text = {
+            Column {
+                if (data.rate != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(I18n.t(lang, "with_money"), modifier = Modifier.weight(1f))
+                        Switch(checked = withMoney, onCheckedChange = { withMoney = it })
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                    Button(onClick = { ShareReport.share(ctx, data, ym, "image", withMoney); onClose() }) { Text(I18n.t(lang, "as_image"), fontSize = 12.sp) }
+                    Button(onClick = { ShareReport.share(ctx, data, ym, "pdf", withMoney); onClose() }) { Text(I18n.t(lang, "as_pdf"), fontSize = 12.sp) }
+                    Button(onClick = { ShareReport.share(ctx, data, ym, "text", withMoney); onClose() }) { Text(I18n.t(lang, "as_text"), fontSize = 12.sp) }
+                }
+                OutlinedButton(onClick = { pdfSaver.launch("timesheet-$ym.pdf") }, modifier = Modifier.fillMaxWidth()) {
+                    Text(I18n.t(lang, "save_pdf"))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(I18n.t(lang, "close")) } },
+    )
 }
