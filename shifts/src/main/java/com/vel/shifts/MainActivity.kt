@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         val ym = intent.getStringExtra(Backup.EXTRA_SEND) ?: return
         intent.removeExtra(Backup.EXTRA_SEND)
-        if (!Lock.unlocked) { Lock.pendingBackup = ym; return }
+        if (Lock.needed(this, ShiftStore.state(this).value)) { Lock.pendingBackup = ym; return }
         val month = runCatching { YearMonth.parse(ym) }.getOrElse { YearMonth.now() }
         runCatching { Backup.sendEmail(this, ShiftStore.state(this).value, month) }
     }
@@ -166,12 +166,13 @@ fun ShiftsApp() {
     var bg by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(data.background) { bg = if (data.background) loadBackground(ctx) else null }
 
-    var unlocked by remember { mutableStateOf(Lock.unlocked) }
+    var unlocked by remember { mutableStateOf(!Lock.needed(ctx, data)) }
     if (!unlocked) {
         ShiftsTheme(data.theme) {
             LockScreen(data) {
                 Lock.unlocked = true
                 unlocked = true
+                ShiftStore.update(ctx) { it.copy(unlockedInstall = Lock.installTime(ctx)) }
                 Lock.pendingBackup?.let { p ->
                     Lock.pendingBackup = null
                     runCatching { Backup.sendEmail(ctx, data, YearMonth.parse(p)) }
