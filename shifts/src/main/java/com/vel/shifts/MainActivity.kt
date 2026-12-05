@@ -260,6 +260,7 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
                 for (d in 0..6) {
                     val date = start.plusDays((w * 7 + d).toLong())
                     val inMonth = date.month == ym.month
+                    val active = inMonth || data.totalMode == "weeks" // в режиме «по неделям» дни соседних месяцев тоже считаются
                     val isSunday = d == 6
                     val isToday = date == today
                     Box(
@@ -267,13 +268,13 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
                             .background(
                                 when {
                                     isSunday -> sundayColor.copy(alpha = 0.14f)
-                                    inMonth && data.minutes.containsKey(date.toString()) -> Color(data.filledColor.toInt()).copy(alpha = 0.30f)
+                                    active && data.minutes.containsKey(date.toString()) -> Color(data.filledColor.toInt()).copy(alpha = 0.30f)
                                     else -> cellBg.copy(alpha = if (inMonth) data.cellAlpha else data.cellAlpha * 0.45f)
                                 },
                                 RoundedCornerShape(8.dp),
                             )
                             .border(if (isToday) 2.dp else 0.5.dp, if (isToday) sundayColor else line, RoundedCornerShape(8.dp))
-                            .clickable(enabled = inMonth && !isSunday) { onEdit(date) }
+                            .clickable(enabled = active && !isSunday) { onEdit(date) }
                             .padding(3.dp),
                     ) {
                         Text(
@@ -283,7 +284,7 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (inMonth) 1f else 0.4f),
                             modifier = Modifier.align(Alignment.TopStart),
                         )
-                        if (inMonth && !isSunday && data.minutes.containsKey(date.toString())) {
+                        if (active && !isSunday && data.minutes.containsKey(date.toString())) {
                             Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(7.dp).background(Color(data.filledColor.toInt()), CircleShape))
                         }
                         if (isSunday) {
@@ -301,7 +302,7 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
                                     }
                                 }
                             }
-                        } else if (inMonth) {
+                        } else if (active) {
                             data.minutes[date.toString()]?.let { m ->
                                 Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(Hours.clock(m), fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -324,8 +325,10 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
 fun MonthSummary(ym: YearMonth, data: ShiftData) {
     val ctx = LocalContext.current
     val lang = data.lang
-    val total = Weeks.monthTotal(data, ym.year, ym.monthValue)
-    val days = data.minutes.keys.count { k -> runCatching { YearMonth.from(LocalDate.parse(k)) == ym }.getOrDefault(false) }
+    val total = Weeks.total(data, ym)
+    val days = Weeks.workDays(data, ym)
+    val (from, to) = Weeks.period(data, ym)
+    val range = String.format(Locale.US, "%02d.%02d – %02d.%02d", from.dayOfMonth, from.monthValue, to.dayOfMonth, to.monthValue)
     var rateText by remember(ym) { mutableStateOf(data.rate?.let { trimRate(it) } ?: "") }
 
     Surface(
@@ -335,7 +338,16 @@ fun MonthSummary(ym: YearMonth, data: ShiftData) {
         tonalElevation = 2.dp,
     ) {
         Column(Modifier.padding(16.dp)) {
-            Text(I18n.t(lang, "month_total"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                listOf("month" to "mode_month", "weeks" to "mode_weeks").forEach { (code, key) ->
+                    if (data.totalMode == code) Button(onClick = {}) { Text(I18n.t(lang, key), fontSize = 13.sp) }
+                    else OutlinedButton(onClick = { ShiftStore.update(ctx) { it.copy(totalMode = code) } }) { Text(I18n.t(lang, key), fontSize = 13.sp) }
+                }
+            }
+            Text(
+                I18n.t(lang, if (data.totalMode == "weeks") "weeks_total" else "month_total") + " · " + range,
+                fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(Hours.clock(total), fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(12.dp))
@@ -357,7 +369,7 @@ fun MonthSummary(ym: YearMonth, data: ShiftData) {
             )
             data.rate?.let { r ->
                 Spacer(Modifier.height(10.dp))
-                Text(I18n.t(lang, "earned"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(I18n.t(lang, "earned") + " · " + range, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(Hours.money(Hours.earn(total, r), data.currency, lang), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             }
         }

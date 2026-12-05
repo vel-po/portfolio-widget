@@ -79,22 +79,23 @@ object ShareReport {
         val lang = data.lang
         val loc = Locale(lang)
         val sb = StringBuilder(title(ym, lang)).append("\n\n")
-        var day = ym.atDay(1)
-        while (!day.isAfter(ym.atEndOfMonth())) {
+        val (from, to) = Weeks.period(data, ym)
+        var day = from
+        while (!day.isAfter(to)) {
             val m = data.minutes[day.toString()]
             if (m != null) {
                 val dow = day.dayOfWeek.getDisplayName(TextStyle.SHORT, loc).replaceFirstChar { it.titlecase(loc) }
                 sb.append(String.format(Locale.US, "%s %02d.%02d — %s (%s)\n", dow, day.dayOfMonth, day.monthValue, Hours.clock(m), Hours.decimal(m, lang)))
             }
-            if (day.dayOfWeek == DayOfWeek.SUNDAY || day == ym.atEndOfMonth()) {
+            if (day.dayOfWeek == DayOfWeek.SUNDAY || day == to) {
                 val w = Weeks.weekTotal(data, if (day.dayOfWeek == DayOfWeek.SUNDAY) day.minusDays(1) else day)
                 if (w > 0) sb.append("Σ ${I18n.t(lang, "week")}: ${Hours.clock(w)} (${Hours.decimal(w, lang)})\n\n")
             }
             day = day.plusDays(1)
         }
-        val total = Weeks.monthTotal(data, ym.year, ym.monthValue)
-        val days = workDays(data, ym)
-        sb.append("${I18n.t(lang, "month_total")}: ${Hours.clock(total)} (${Hours.decimal(total, lang)})\n")
+        val total = Weeks.total(data, ym)
+        val days = Weeks.workDays(data, ym)
+        sb.append("${I18n.t(lang, label(data))} (${rangeText(data, ym)}): ${Hours.clock(total)} (${Hours.decimal(total, lang)})\n")
         sb.append("${I18n.t(lang, "days")}: $days\n")
         if (withMoney && data.rate != null) {
             sb.append("${I18n.t(lang, "earned")}: ${Hours.money(Hours.earn(total, data.rate), data.currency, lang)}\n")
@@ -102,8 +103,12 @@ object ShareReport {
         return sb.toString().trimEnd()
     }
 
-    private fun workDays(data: ShiftData, ym: YearMonth) =
-        data.minutes.keys.count { k -> runCatching { YearMonth.from(LocalDate.parse(k)) == ym }.getOrDefault(false) }
+    private fun label(data: ShiftData) = if (data.totalMode == "weeks") "weeks_total" else "month_total"
+
+    private fun rangeText(data: ShiftData, ym: YearMonth): String {
+        val (from, to) = Weeks.period(data, ym)
+        return String.format(Locale.US, "%02d.%02d – %02d.%02d", from.dayOfMonth, from.monthValue, to.dayOfMonth, to.monthValue)
+    }
 
     fun render(ctx: Context, data: ShiftData, ym: YearMonth, withMoney: Boolean): Bitmap {
         val lang = data.lang
@@ -168,7 +173,7 @@ object ShareReport {
                         c.drawText(Hours.clock(t), cx, y + 92, paint(34f, ORANGE, bold = true, align = Paint.Align.CENTER))
                         c.drawText(Hours.decimal(t, lang), cx, y + 126, paint(24f, ORANGE, align = Paint.Align.CENTER))
                     }
-                } else if (inMonth) {
+                } else if (inMonth || data.totalMode == "weeks") {
                     data.minutes[date.toString()]?.let { m ->
                         c.drawText(Hours.clock(m), cx, y + 92, paint(36f, NAVY, bold = true, align = Paint.Align.CENTER))
                         c.drawText(Hours.decimal(m, lang), cx, y + 126, paint(24f, GRAY, align = Paint.Align.CENTER))
@@ -177,11 +182,11 @@ object ShareReport {
             }
         }
 
-        val total = Weeks.monthTotal(data, ym.year, ym.monthValue)
-        c.drawText(I18n.t(lang, "month_total"), margin, footerTop + 40, paint(30f, GRAY))
+        val total = Weeks.total(data, ym)
+        c.drawText(I18n.t(lang, label(data)) + " · " + rangeText(data, ym), margin, footerTop + 40, paint(30f, GRAY))
         c.drawText(Hours.clock(total), margin, footerTop + 110, paint(64f, NAVY, bold = true))
         c.drawText(Hours.decimal(total, lang), margin + 260, footerTop + 110, paint(40f, ORANGE, bold = true))
-        c.drawText("${I18n.t(lang, "days")}: ${workDays(data, ym)}", w - margin, footerTop + 110, paint(30f, GRAY, align = Paint.Align.RIGHT))
+        c.drawText("${I18n.t(lang, "days")}: ${Weeks.workDays(data, ym)}", w - margin, footerTop + 110, paint(30f, GRAY, align = Paint.Align.RIGHT))
         if (showMoney) {
             c.drawText(I18n.t(lang, "earned"), margin, footerTop + 170, paint(30f, GRAY))
             c.drawText(Hours.money(Hours.earn(total, data.rate!!), data.currency, lang), margin, footerTop + 225, paint(48f, NAVY, bold = true))

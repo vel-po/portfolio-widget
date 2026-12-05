@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
@@ -33,6 +34,7 @@ data class ShiftData(
     val backupFreq: String = "off",      // off / week (воскресенье) / month (1-е число)
     val lastBackupKey: String? = null,
     val pinHash: String? = null,         // хеш пароля; null — пароль по умолчанию
+    val totalMode: String = "month",     // month — с 1-го по последнее число; weeks — все недели листа
 )
 
 /** Блокировка паролем при открытии. Пароль хранится только в виде хеша. */
@@ -134,6 +136,34 @@ object Weeks {
     fun weekTotal(data: ShiftData, anyDayOfWeek: LocalDate): Int {
         val mon = monday(anyDayOfWeek)
         return (0..5).sumOf { data.minutes[mon.plusDays(it.toLong()).toString()] ?: 0 }
+    }
+
+    /** Первый понедельник и последнее воскресенье на листе месяца. */
+    fun sheetRange(ym: YearMonth): Pair<LocalDate, LocalDate> {
+        val start = monday(ym.atDay(1))
+        val end = monday(ym.atEndOfMonth()).plusDays(6)
+        return start to end
+    }
+
+    /** Период итога по выбранному режиму. */
+    fun period(data: ShiftData, ym: YearMonth): Pair<LocalDate, LocalDate> =
+        if (data.totalMode == "weeks") sheetRange(ym) else ym.atDay(1) to ym.atEndOfMonth()
+
+    /** Итог по выбранному режиму: по месяцу или по неделям листа (пн–сб). */
+    fun total(data: ShiftData, ym: YearMonth): Int {
+        val (from, to) = period(data, ym)
+        return data.minutes.entries.sumOf { (k, v) ->
+            val d = runCatching { LocalDate.parse(k) }.getOrNull()
+            if (d != null && !d.isBefore(from) && !d.isAfter(to) && d.dayOfWeek != java.time.DayOfWeek.SUNDAY) v else 0
+        }
+    }
+
+    fun workDays(data: ShiftData, ym: YearMonth): Int {
+        val (from, to) = period(data, ym)
+        return data.minutes.keys.count { k ->
+            val d = runCatching { LocalDate.parse(k) }.getOrNull()
+            d != null && !d.isBefore(from) && !d.isAfter(to) && d.dayOfWeek != java.time.DayOfWeek.SUNDAY
+        }
     }
 
     fun monthTotal(data: ShiftData, year: Int, month: Int): Int =
