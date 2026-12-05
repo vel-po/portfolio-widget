@@ -498,7 +498,14 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
         title = { Text(I18n.t(lang, "settings")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(I18n.t(lang, "change_pin"), fontWeight = FontWeight.SemiBold)
+                Text(I18n.t(lang, "app_pin"), fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(I18n.t(lang, "lock_on_open"), modifier = Modifier.weight(1f), fontSize = 14.sp)
+                    Switch(checked = data.lockOnOpen, onCheckedChange = { v ->
+                        ShiftStore.update(ctx) { it.copy(lockOnOpen = v) }
+                        if (v) Lock.unlocked = true // текущий сеанс уже открыт
+                    })
+                }
                 OutlinedTextField(
                     value = oldPin, onValueChange = { oldPin = it.take(12) },
                     label = { Text(I18n.t(lang, "old_pin")) }, singleLine = true,

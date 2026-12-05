@@ -5,6 +5,8 @@ object I18n {
     val languages = listOf("ru" to "Русский", "uk" to "Українська", "pl" to "Polski", "en" to "English")
 
     private val ru = mapOf(
+        "app_pin" to "Пароль на приложение",
+        "lock_on_open" to "Спрашивать пароль при открытии",
         "mode_weeks" to "По периодам (4 нед.)",
         "weeks_total" to "Отработано за 4-недельный период",
         "mode_month" to "По месяцу",
@@ -79,6 +81,8 @@ object I18n {
         "today" to "Сегодня",
     )
     private val uk = mapOf(
+        "app_pin" to "Пароль на застосунок",
+        "lock_on_open" to "Питати пароль під час відкриття",
         "mode_weeks" to "За періодами (4 тиж.)",
         "weeks_total" to "Відпрацьовано за 4-тижневий період",
         "mode_month" to "За місяць",
@@ -153,6 +157,8 @@ object I18n {
         "today" to "Сьогодні",
     )
     private val pl = mapOf(
+        "app_pin" to "Hasło do aplikacji",
+        "lock_on_open" to "Pytaj o hasło przy otwarciu",
         "mode_weeks" to "Okresy 4-tyg.",
         "weeks_total" to "Przepracowano w okresie 4-tygodniowym",
         "mode_month" to "Za miesiąc",
@@ -227,6 +233,8 @@ object I18n {
         "today" to "Dziś",
     )
     private val en = mapOf(
+        "app_pin" to "App password",
+        "lock_on_open" to "Ask for password on open",
         "mode_weeks" to "4-week periods",
         "weeks_total" to "Worked in the 4-week period",
         "mode_month" to "By month",

@@ -35,7 +35,8 @@ data class ShiftData(
     val lastBackupKey: String? = null,
     val pinHash: String? = null,         // хеш пароля; null — пароль по умолчанию
     val totalMode: String = "month",
-    val unlockedInstall: Long? = null,   // время установки, для которой пароль уже введён     // month — с 1-го по последнее число; weeks — все недели листа
+    val unlockedInstall: Long? = null,
+    val lockOnOpen: Boolean = false,      // спрашивать пароль при каждом открытии   // время установки, для которой пароль уже введён     // month — с 1-го по последнее число; weeks — все недели листа
 )
 
 /** Блокировка паролем при открытии. Пароль хранится только в виде хеша. */
@@ -56,7 +57,7 @@ object Lock {
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime }.getOrDefault(0L)
 
     /** Пароль нужен только один раз после установки или обновления. */
-    fun needed(ctx: Context, d: ShiftData): Boolean = !unlocked && d.unlockedInstall != installTime(ctx)
+    fun needed(ctx: Context, d: ShiftData): Boolean = !unlocked && d.lockOnOpen
 }
 
 object ShiftStore {
