@@ -107,7 +107,8 @@ object ShareReport {
 
     private fun rangeText(data: ShiftData, ym: YearMonth): String {
         val (from, to) = Weeks.period(data, ym)
-        return String.format(Locale.US, "%02d.%02d – %02d.%02d", from.dayOfMonth, from.monthValue, to.dayOfMonth, to.monthValue)
+        val base = String.format(Locale.US, "%02d.%02d – %02d.%02d", from.dayOfMonth, from.monthValue, to.dayOfMonth, to.monthValue)
+        return if (data.totalMode == "weeks") Weeks.periodLabel(ym)?.let { "$base, $it" } ?: base else base
     }
 
     fun render(ctx: Context, data: ShiftData, ym: YearMonth, withMoney: Boolean): Bitmap {
@@ -157,7 +158,7 @@ object ShareReport {
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f; color = 0xFFD9DEE7.toInt() }
         val sunBg = Paint().apply { color = 0x22E8A33D }
         for (wk in 0 until weeks) {
-            c.drawText((wk + 1).toString(), margin / 2, gridTop + cellH * wk + cellH / 2 + 8, paint(22f, 0xFFB5BCC8.toInt(), align = Paint.Align.CENTER))
+            c.drawText((if (data.totalMode == "weeks") Weeks.weekInPeriod(start.plusDays((wk * 7).toLong())) else wk + 1).toString(), margin / 2, gridTop + cellH * wk + cellH / 2 + 8, paint(22f, 0xFFB5BCC8.toInt(), align = Paint.Align.CENTER))
             for (d in 0..6) {
                 val date = start.plusDays((wk * 7 + d).toLong())
                 val inMonth = date.month == ym.month

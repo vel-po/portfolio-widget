@@ -145,9 +145,55 @@ object Weeks {
         return start to end
     }
 
+    // ---- 4-недельные периоды: недели 1–4 года — период 1, 5–8 — период 2 … 49–52(53) — период 13 ----
+
+    private val iso = java.time.temporal.WeekFields.ISO
+
+    fun isoWeek(d: LocalDate): Int = d.get(iso.weekOfWeekBasedYear())
+
+    private fun weeksInYear(year: Int): Int =
+        LocalDate.of(year, 12, 28).get(iso.weekOfWeekBasedYear()) // 28 декабря всегда в последней неделе
+
+    private fun mondayOfWeek(year: Int, week: Int): LocalDate =
+        LocalDate.of(year, 1, 4).with(iso.weekOfWeekBasedYear(), week.toLong()).with(DayOfWeek.MONDAY)
+
+    data class Period(val year: Int, val number: Int, val start: LocalDate, val end: LocalDate, val firstWeek: Int, val lastWeek: Int)
+
+    fun periodRange(year: Int, number: Int): Period {
+        val firstWeek = (number - 1) * 4 + 1
+        val lastWeek = if (number == 13) weeksInYear(year) else number * 4 // 53-я неделя входит в 13-й период
+        return Period(year, number, mondayOfWeek(year, firstWeek), mondayOfWeek(year, lastWeek).plusDays(6), firstWeek, lastWeek)
+    }
+
+    /** Периоды, середина которых приходится на этот месяц (обычно один, иногда два). */
+    fun periodsFor(ym: YearMonth): List<Period> =
+        (ym.year - 1..ym.year + 1).flatMap { y -> (1..13).map { periodRange(y, it) } }
+            .filter { p ->
+                val days = p.end.toEpochDay() - p.start.toEpochDay() + 1
+                YearMonth.from(p.start.plusDays(days / 2)) == ym
+            }
+            .sortedBy { it.start }
+
+    /** Номер недели внутри периода (1–4, для 53-й недели — 5). */
+    fun weekInPeriod(monday: LocalDate): Int {
+        val w = isoWeek(monday)
+        return if (w == 53) 5 else (w - 1) % 4 + 1
+    }
+
+    fun periodLabel(ym: YearMonth): String? {
+        val ps = periodsFor(ym)
+        if (ps.isEmpty()) return null
+        return ps.joinToString(" + ") { "P${it.number} (${it.firstWeek}–${it.lastWeek})" }
+    }
+
     /** Период итога по выбранному режиму. */
-    fun period(data: ShiftData, ym: YearMonth): Pair<LocalDate, LocalDate> =
-        if (data.totalMode == "weeks") sheetRange(ym) else ym.atDay(1) to ym.atEndOfMonth()
+    fun period(data: ShiftData, ym: YearMonth): Pair<LocalDate, LocalDate> {
+        if (data.totalMode == "weeks") {
+            val ps = periodsFor(ym)
+            if (ps.isNotEmpty()) return ps.first().start to ps.last().end
+        }
+        return ym.atDay(1) to ym.atEndOfMonth()
+    }
 
     /** Итог по выбранному режиму: по месяцу или по неделям листа (пн–сб). */
     fun total(data: ShiftData, ym: YearMonth): Int {

@@ -5,9 +5,9 @@ object I18n {
     val languages = listOf("ru" to "Русский", "uk" to "Українська", "pl" to "Polski", "en" to "English")
 
     private val ru = mapOf(
+        "mode_weeks" to "По периодам (4 нед.)",
+        "weeks_total" to "Отработано за 4-недельный период",
         "mode_month" to "По месяцу",
-        "mode_weeks" to "По неделям",
-        "weeks_total" to "Отработано по неделям листа",
         "ip" to "Интеллектуальная собственность Vel-O",
         "enter_pin" to "Введите пароль",
         "unlock" to "Открыть",
@@ -79,9 +79,9 @@ object I18n {
         "today" to "Сегодня",
     )
     private val uk = mapOf(
+        "mode_weeks" to "За періодами (4 тиж.)",
+        "weeks_total" to "Відпрацьовано за 4-тижневий період",
         "mode_month" to "За місяць",
-        "mode_weeks" to "За тижнями",
-        "weeks_total" to "Відпрацьовано за тижнями аркуша",
         "ip" to "Інтелектуальна власність Vel-O",
         "enter_pin" to "Введіть пароль",
         "unlock" to "Відкрити",
@@ -153,9 +153,9 @@ object I18n {
         "today" to "Сьогодні",
     )
     private val pl = mapOf(
+        "mode_weeks" to "Okresy 4-tyg.",
+        "weeks_total" to "Przepracowano w okresie 4-tygodniowym",
         "mode_month" to "Za miesiąc",
-        "mode_weeks" to "Tygodniami",
-        "weeks_total" to "Przepracowano w tygodniach karty",
         "ip" to "Własność intelektualna Vel-O",
         "enter_pin" to "Wpisz hasło",
         "unlock" to "Otwórz",
@@ -227,9 +227,9 @@ object I18n {
         "today" to "Dziś",
     )
     private val en = mapOf(
+        "mode_weeks" to "4-week periods",
+        "weeks_total" to "Worked in the 4-week period",
         "mode_month" to "By month",
-        "mode_weeks" to "By weeks",
-        "weeks_total" to "Worked in the weeks on this page",
         "ip" to "Intellectual property of Vel-O",
         "enter_pin" to "Enter password",
         "unlock" to "Open",

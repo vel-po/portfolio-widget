@@ -260,7 +260,7 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 // Номер недели на листе: маленький и бледный
                 Text(
-                    (w + 1).toString(),
+                    if (data.totalMode == "weeks") Weeks.weekInPeriod(start.plusDays((w * 7).toLong())).toString() else (w + 1).toString(),
                     modifier = Modifier.width(14.dp),
                     textAlign = TextAlign.Center,
                     fontSize = 10.sp,
@@ -354,7 +354,8 @@ fun MonthSummary(ym: YearMonth, data: ShiftData) {
                 }
             }
             Text(
-                I18n.t(lang, if (data.totalMode == "weeks") "weeks_total" else "month_total") + " · " + range,
+                I18n.t(lang, if (data.totalMode == "weeks") "weeks_total" else "month_total") + " · " + range +
+                    (if (data.totalMode == "weeks") Weeks.periodLabel(ym)?.let { "\n" + I18n.t(lang, "week") + ": " + it } ?: "" else ""),
                 fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(verticalAlignment = Alignment.Bottom) {
