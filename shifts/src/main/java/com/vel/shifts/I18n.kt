@@ -5,6 +5,9 @@ object I18n {
     val languages = listOf("ru" to "Русский", "uk" to "Українська", "pl" to "Polski", "en" to "English")
 
     private val ru = mapOf(
+        "use_bio" to "Отпечаток пальца или лицо",
+        "bio_unlock" to "Войти по отпечатку",
+        "bio_none" to "Биометрия на телефоне не настроена",
         "app_pin" to "Пароль на приложение",
         "lock_on_open" to "Спрашивать пароль при открытии",
         "mode_weeks" to "По периодам (4 нед.)",
@@ -81,6 +84,9 @@ object I18n {
         "today" to "Сегодня",
     )
     private val uk = mapOf(
+        "use_bio" to "Відбиток пальця або обличчя",
+        "bio_unlock" to "Увійти за відбитком",
+        "bio_none" to "Біометрію на телефоні не налаштовано",
         "app_pin" to "Пароль на застосунок",
         "lock_on_open" to "Питати пароль під час відкриття",
         "mode_weeks" to "За періодами (4 тиж.)",
@@ -157,6 +163,9 @@ object I18n {
         "today" to "Сьогодні",
     )
     private val pl = mapOf(
+        "use_bio" to "Odcisk palca lub twarz",
+        "bio_unlock" to "Zaloguj odciskiem",
+        "bio_none" to "Biometria nie jest skonfigurowana",
         "app_pin" to "Hasło do aplikacji",
         "lock_on_open" to "Pytaj o hasło przy otwarciu",
         "mode_weeks" to "Okresy 4-tyg.",
@@ -233,6 +242,9 @@ object I18n {
         "today" to "Dziś",
     )
     private val en = mapOf(
+        "use_bio" to "Fingerprint or face",
+        "bio_unlock" to "Unlock with fingerprint",
+        "bio_none" to "Biometrics are not set up on this phone",
         "app_pin" to "App password",
         "lock_on_open" to "Ask for password on open",
         "mode_weeks" to "4-week periods",

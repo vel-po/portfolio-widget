@@ -36,7 +36,8 @@ data class ShiftData(
     val pinHash: String? = null,         // хеш пароля; null — пароль по умолчанию
     val totalMode: String = "month",
     val unlockedInstall: Long? = null,
-    val lockOnOpen: Boolean = false,      // спрашивать пароль при каждом открытии   // время установки, для которой пароль уже введён     // month — с 1-го по последнее число; weeks — все недели листа
+    val lockOnOpen: Boolean = false,
+    val useBiometric: Boolean = false,    // открывать отпечатком пальца или лицом      // спрашивать пароль при каждом открытии   // время установки, для которой пароль уже введён     // month — с 1-го по последнее число; weeks — все недели листа
 )
 
 /** Блокировка паролем при открытии. Пароль хранится только в виде хеша. */

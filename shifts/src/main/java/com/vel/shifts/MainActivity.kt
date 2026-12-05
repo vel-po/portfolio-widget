@@ -58,6 +58,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import android.Manifest
 import android.widget.Toast
@@ -90,7 +94,7 @@ import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -506,6 +510,15 @@ fun SettingsDialog(data: ShiftData, onClose: () -> Unit, onBgChanged: (Boolean) 
                         if (v) Lock.unlocked = true // текущий сеанс уже открыт
                     })
                 }
+                if (data.lockOnOpen) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(I18n.t(lang, "use_bio"), modifier = Modifier.weight(1f), fontSize = 14.sp)
+                        Switch(checked = data.useBiometric, onCheckedChange = { v ->
+                            if (v && !Bio.available(ctx)) Toast.makeText(ctx, I18n.t(lang, "bio_none"), Toast.LENGTH_SHORT).show()
+                            else ShiftStore.update(ctx) { it.copy(useBiometric = v) }
+                        })
+                    }
+                }
                 OutlinedTextField(
                     value = oldPin, onValueChange = { oldPin = it.take(12) },
                     label = { Text(I18n.t(lang, "old_pin")) }, singleLine = true,
@@ -713,6 +726,9 @@ fun LockScreen(data: ShiftData, onUnlock: () -> Unit) {
     fun tryOpen() {
         if (Lock.check(data, pin)) onUnlock() else { error = true; pin = "" }
     }
+    val activity = LocalContext.current as? FragmentActivity
+    val bio = data.useBiometric && activity != null && Bio.available(activity)
+    LaunchedEffect(bio) { if (bio) Bio.prompt(activity!!, I18n.t(lang, "ip"), I18n.t(lang, "cancel"), onUnlock) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
         Image(
             painterResource(R.drawable.bg_logo), null,
@@ -744,6 +760,35 @@ fun LockScreen(data: ShiftData, onUnlock: () -> Unit) {
             Button(onClick = { tryOpen() }, enabled = pin.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Text(I18n.t(lang, "unlock"), fontSize = 17.sp)
             }
+            if (bio) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = { Bio.prompt(activity!!, I18n.t(lang, "ip"), I18n.t(lang, "cancel"), onUnlock) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    Text("👆 " + I18n.t(lang, "bio_unlock"), fontSize = 16.sp)
+                }
+            }
+        }
+    }
+}
+
+/** Вход по отпечатку пальца или лицу (то, что настроено на телефоне). */
+object Bio {
+    private const val KINDS = BiometricManager.Authenticators.BIOMETRIC_WEAK
+
+    fun available(ctx: android.content.Context): Boolean =
+        BiometricManager.from(ctx).canAuthenticate(KINDS) == BiometricManager.BIOMETRIC_SUCCESS
+
+    fun prompt(activity: FragmentActivity, title: String, cancel: String, onOk: () -> Unit) {
+        runCatching {
+            val p = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onOk()
+            })
+            p.authenticate(
+                BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(title)
+                    .setNegativeButtonText(cancel)
+                    .setAllowedAuthenticators(KINDS)
+                    .build(),
+            )
         }
     }
 }
