@@ -27,20 +27,16 @@ jobs:
         run: gradle assembleRelease -PversionCode=${{ github.run_number }} --no-daemon --stacktrace
 
       - name: Переименовать APK
-        env:
-          SHIFTS_ZIP_PASSWORD: ${{ secrets.SHIFTS_ZIP_PASSWORD }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk Portfolio.apk
           cp shifts/build/outputs/apk/release/shifts-release.apk Shifts.apk
-          # Табель — только в архиве под паролем: без пароля APK не достать и не установить
-          zip -j -P "${SHIFTS_ZIP_PASSWORD:-2407}" Shifts-protected.zip Shifts.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: apk
           path: |
             Portfolio.apk
-            Shifts-protected.zip
+            Shifts.apk
 
       - name: Выложить в Releases
         uses: softprops/action-gh-release@v2
@@ -49,8 +45,8 @@ jobs:
           name: Сборка ${{ github.run_number }}
           body: |
             Portfolio.apk — виджет «Портфель и погода».
-            Shifts-protected.zip — Shift Timesheet.Vel, архив под паролем.
+            Shifts.apk — Shift Timesheet.Vel (после установки один раз спросит пароль).
           files: |
             Portfolio.apk
-            Shifts-protected.zip
+            Shifts.apk
           make_latest: true

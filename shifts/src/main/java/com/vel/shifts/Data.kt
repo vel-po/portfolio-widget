@@ -58,7 +58,9 @@ object Lock {
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime }.getOrDefault(0L)
 
     /** Пароль нужен только один раз после установки или обновления. */
-    fun needed(ctx: Context, d: ShiftData): Boolean = !unlocked && d.lockOnOpen
+    /** Пароль один раз после установки/обновления, а дальше — только если включён «при открытии». */
+    fun needed(ctx: Context, d: ShiftData): Boolean =
+        !unlocked && (d.lockOnOpen || d.unlockedInstall != installTime(ctx))
 }
 
 object ShiftStore {
