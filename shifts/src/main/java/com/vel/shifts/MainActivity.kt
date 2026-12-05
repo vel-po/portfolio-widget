@@ -245,6 +245,7 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
         // Дни недели
         Row(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.width(14.dp))
             DayOfWeek.values().forEach { dow ->
                 Text(
                     dow.getDisplayName(TextStyle.SHORT_STANDALONE, Locale(lang)).replaceFirstChar { it.titlecase(Locale(lang)) },
@@ -256,7 +257,15 @@ fun MonthPage(ym: YearMonth, data: ShiftData, onEdit: (LocalDate) -> Unit) {
         }
         // Недели
         for (w in 0 until weeks) {
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // Номер недели на листе: маленький и бледный
+                Text(
+                    (w + 1).toString(),
+                    modifier = Modifier.width(14.dp),
+                    textAlign = TextAlign.Center,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
+                )
                 for (d in 0..6) {
                     val date = start.plusDays((w * 7 + d).toLong())
                     val inMonth = date.month == ym.month
