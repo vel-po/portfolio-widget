@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingVertical="1dp">
+    <ImageView android:id="@+id/r_dot" android:layout_width="7dp" android:layout_height="7dp"
+        android:layout_marginEnd="6dp" android:src="@drawable/dot_none" />
+    <TextView android:id="@+id/r_sym" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:fontFamily="monospace" android:textColor="#FFFFFFFF" android:textSize="13sp" android:textStyle="bold" />
+    <TextView android:id="@+id/r_ch" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:fontFamily="monospace" android:textColor="#FF22C55E" android:textSize="13sp" />
+</LinearLayout>

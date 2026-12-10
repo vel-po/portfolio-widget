@@ -30,6 +30,7 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk Portfolio.apk
           cp shifts/build/outputs/apk/release/shifts-release.apk Shifts.apk
+          cp crypto/build/outputs/apk/release/crypto-release.apk Crypto.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -37,6 +38,7 @@ jobs:
           path: |
             Portfolio.apk
             Shifts.apk
+            Crypto.apk
 
       - name: Выложить в Releases
         uses: softprops/action-gh-release@v2
@@ -46,7 +48,9 @@ jobs:
           body: |
             Portfolio.apk — виджет «Портфель и погода».
             Shifts.apk — Shift Timesheet.Vel (после установки один раз спросит пароль).
+            Crypto.apk — Crypto.Vel, монеты и сигналы.
           files: |
             Portfolio.apk
             Shifts.apk
+            Crypto.apk
           make_latest: true
