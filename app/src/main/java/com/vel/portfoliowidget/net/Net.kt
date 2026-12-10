@@ -51,7 +51,8 @@ object Market {
             meta.has("chartPreviousClose") -> meta.getDouble("chartPreviousClose")
             else -> null
         }
-        Quote(price, prev, meta.optString("currency", "USD"), System.currentTimeMillis())
+        val t = meta.optLong("regularMarketTime", 0L).takeIf { it > 0 }?.times(1000) ?: System.currentTimeMillis()
+        Quote(price, prev, meta.optString("currency", "USD"), t)
     }.getOrNull()
 
     /** Дневные цены закрытия за полгода, для графика. */
@@ -62,15 +63,41 @@ object Market {
         (0 until closes.length()).mapNotNull { i -> if (closes.isNull(i)) null else closes.getDouble(i) }
     }.getOrDefault(emptyList())
 
-    /** Даты ближайших отчётов. Возвращает символ -> yyyy-MM-dd, либо null при ошибке. */
-    fun earnings(symbols: List<String>): Map<String, String>? = runCatching {
-        if (symbols.isEmpty()) return emptyMap()
+    @Volatile private var crumbCache: String? = null
+
+    /** Yahoo требует cookie + crumb для части данных. */
+    private fun crumb(): String {
+        crumbCache?.let { return it }
         if (CookieHandler.getDefault() == null) {
             CookieHandler.setDefault(CookieManager(null, CookiePolicy.ACCEPT_ALL))
         }
         runCatching { Http.get("https://fc.yahoo.com") } // ставит cookie, сам ответ не нужен
-        val crumb = Http.get("https://query2.finance.yahoo.com/v1/test/getcrumb").trim()
-        require(crumb.isNotEmpty() && !crumb.contains("<"))
+        val c = Http.get("https://query2.finance.yahoo.com/v1/test/getcrumb").trim()
+        require(c.isNotEmpty() && !c.contains("<"))
+        crumbCache = c
+        return c
+    }
+
+    data class Analyst(val target: Double?, val count: Int?, val rec: String?)
+
+    /** Средняя цель аналитиков, их число и рекомендация (раз в день). */
+    fun analysts(symbols: List<String>): Map<String, Analyst> {
+        val out = mutableMapOf<String, Analyst>()
+        val c = runCatching { crumb() }.getOrNull() ?: return out
+        for (sym in symbols) runCatching {
+            val url = "https://query2.finance.yahoo.com/v10/finance/quoteSummary/${Http.enc(sym)}?modules=financialData&crumb=${Http.enc(c)}"
+            val fd = JSONObject(Http.get(url)).getJSONObject("quoteSummary").getJSONArray("result")
+                .getJSONObject(0).getJSONObject("financialData")
+            fun raw(k: String): Double? = fd.optJSONObject(k)?.let { if (it.has("raw")) it.getDouble("raw") else null }
+            out[sym] = Analyst(raw("targetMeanPrice"), raw("numberOfAnalystOpinions")?.toInt(), fd.optString("recommendationKey").ifBlank { null })
+        }
+        return out
+    }
+
+    /** Даты ближайших отчётов. Возвращает символ -> yyyy-MM-dd, либо null при ошибке. */
+    fun earnings(symbols: List<String>): Map<String, String>? = runCatching {
+        if (symbols.isEmpty()) return emptyMap()
+        val crumb = crumb()
         val url = "https://query2.finance.yahoo.com/v7/finance/quote?symbols=" +
             Http.enc(symbols.joinToString(",")) + "&crumb=" + Http.enc(crumb)
         val arr = JSONObject(Http.get(url)).getJSONObject("quoteResponse").getJSONArray("result")
@@ -85,6 +112,86 @@ object Market {
         }
         out
     }.getOrNull()
+}
+
+/** Новости: Google News RSS, перевод заголовков на русский и простая цветовая оценка. */
+object News {
+    data class Raw(val title: String, val link: String, val source: String, val time: Long)
+
+    fun rss(query: String, max: Int = 6): List<Raw> = runCatching {
+        val url = "https://news.google.com/rss/search?q=${Http.enc(query)}+when:7d&hl=en-US&gl=US&ceid=US:en"
+        val parser = android.util.Xml.newPullParser()
+        parser.setInput(java.io.StringReader(Http.get(url)))
+        val out = mutableListOf<Raw>()
+        var inItem = false
+        var tag = ""
+        var title = ""; var link = ""; var src = ""; var date = ""
+        var ev = parser.eventType
+        while (ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT && out.size < max) {
+            when (ev) {
+                org.xmlpull.v1.XmlPullParser.START_TAG -> {
+                    tag = parser.name
+                    if (tag == "item") { inItem = true; title = ""; link = ""; src = ""; date = "" }
+                }
+                org.xmlpull.v1.XmlPullParser.TEXT -> if (inItem) when (tag) {
+                    "title" -> title += parser.text
+                    "link" -> link += parser.text
+                    "source" -> src += parser.text
+                    "pubDate" -> date += parser.text
+                }
+                org.xmlpull.v1.XmlPullParser.END_TAG -> {
+                    if (parser.name == "item") {
+                        inItem = false
+                        val t = runCatching {
+                            java.time.ZonedDateTime.parse(date.trim(), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+                        }.getOrDefault(System.currentTimeMillis())
+                        // Google добавляет « - Источник» в конец заголовка
+                        val clean = title.trim().removeSuffix(" - " + src.trim())
+                        if (clean.isNotBlank()) out += Raw(clean, link.trim(), src.trim(), t)
+                    }
+                    tag = ""
+                }
+            }
+            ev = parser.next()
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    /** Перевод на русский (бесплатный сервис Google Translate). При ошибке — оригинал. */
+    fun translate(texts: List<String>): List<String> {
+        if (texts.isEmpty()) return texts
+        return runCatching {
+            val joined = texts.joinToString("\n")
+            val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=" + Http.enc(joined)
+            val arr = org.json.JSONArray(Http.get(url)).getJSONArray(0)
+            val sb = StringBuilder()
+            for (i in 0 until arr.length()) sb.append(arr.getJSONArray(i).optString(0))
+            val lines = sb.toString().split("\n").map { it.trim() }
+            if (lines.size == texts.size) lines else texts
+        }.getOrDefault(texts)
+    }
+
+    private val good = listOf(
+        "beat", "beats", "tops", "record", "raises", "raised", "upgrade", "upgraded", "surge", "soar", "jump", "rally",
+        "approval", "approved", "wins", "strong", "growth", "buyback", "outperform", "rate cut", "cuts rates", "bullish", "higher target",
+    )
+    private val bad = listOf(
+        "miss", "misses", "cut", "cuts", "downgrade", "downgraded", "plunge", "tumble", "slump", "fall", "falls", "drop", "sink",
+        "probe", "investigation", "lawsuit", "sue", "fraud", "delay", "late", "ban", "tariff", "recall", "warning", "weak",
+        "layoff", "short seller", "bearish", "rate hike", "hikes", "default", "resign",
+    )
+
+    /** 2 — хорошо (зелёный), 1 — следить (жёлтый), 0 — плохо (красный). */
+    fun rate(englishTitle: String): Int {
+        val t = " " + englishTitle.lowercase().replace(Regex("[^a-z0-9 ]"), " ") + " "
+        val g = good.count { t.contains(" $it ") }
+        val b = bad.count { t.contains(" $it ") }
+        return when {
+            g > b -> 2
+            b > g -> 0
+            else -> 1
+        }
+    }
 }
 
 /** Погода: бесплатный Open-Meteo, без ключей. */

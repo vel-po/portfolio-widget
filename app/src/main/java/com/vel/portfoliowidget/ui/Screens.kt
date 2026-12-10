@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -97,6 +98,8 @@ class Actions(
     val openAppSettings: () -> Unit,
     val refresh: () -> Unit,
     val testAlarm: () -> Unit,
+    val pickAppImage: () -> Unit,
+    val clearAppImage: () -> Unit,
 )
 
 private val Green = Color(0xFF2EB85C)
@@ -129,23 +132,36 @@ fun AppRoot(openSymbol: String?, onSymbolShown: () -> Unit, actions: Actions) {
                 onSymbolShown()
             }
         }
-        Scaffold(
-            topBar = {
-                Column(Modifier.statusBarsPadding()) {
-                    TabRow(selectedTabIndex = tab) {
-                        listOf("Акции", "Опционы", "Журнал", "Настройки").forEachIndexed { i, t ->
-                            Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1) })
+        val bg = remember(data.settings.appBgImage, data.settings.appBgStamp) {
+            if (data.settings.appBgImage) ImageUtil.loadAppBackground(ctx) else null
+        }
+        val tabs = listOf("Акции", "Цены", "Новости", "Опционы", "Журнал", "Настройки")
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            bg?.let {
+                androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = data.settings.appBgDim)))
+            }
+            Scaffold(
+                containerColor = if (bg != null) Color.Transparent else MaterialTheme.colorScheme.background,
+                topBar = {
+                    Column(Modifier.statusBarsPadding()) {
+                        ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp, containerColor = Color.Transparent) {
+                            tabs.forEachIndexed { i, t ->
+                                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1) })
+                            }
                         }
                     }
-                }
-            },
-        ) { pad ->
-            Box(Modifier.padding(pad).fillMaxSize()) {
-                when (tab) {
-                    0 -> StocksScreen(data, actions) { detail = it }
-                    1 -> OptionsScreen(data)
-                    2 -> LogScreen(data)
-                    else -> SettingsScreen(data, actions)
+                },
+            ) { pad ->
+                Box(Modifier.padding(pad).fillMaxSize()) {
+                    when (tab) {
+                        0 -> StocksScreen(data, actions) { detail = it }
+                        1 -> PricesScreen(data) { detail = it }
+                        2 -> NewsScreen(data)
+                        3 -> OptionsScreen(data)
+                        4 -> LogScreen(data)
+                        else -> SettingsScreen(data, actions)
+                    }
                 }
             }
         }
@@ -598,36 +614,32 @@ fun SettingsScreen(data: AppData, actions: Actions) {
             v.toIntOrNull()?.let { n -> set { it.copy(earningsDaysBefore = n.coerceIn(0, 14)) } }
         }
 
-        Section("Погода")
-        SwitchRow("По моей геопозиции", st.useGps) { v ->
-            set { it.copy(useGps = v) }
-            if (v) actions.requestLocation()
-            Scheduler.refreshNow(ctx)
+        Section("Котировки в реальном времени")
+        SwitchRow("Обновлять каждые ${st.liveIntervalSec} с", st.liveMode) { v ->
+            set { it.copy(liveMode = v) }
+            if (v) com.vel.portfoliowidget.logic.LiveService.start(ctx) else com.vel.portfoliowidget.logic.LiveService.stop(ctx)
         }
-        if (st.useGps) {
-            Text(
-                "Сейчас: " + (data.gpsCity ?: if (data.gpsLat != null) "моё место" else "нет доступа — используется город ниже"),
-                fontSize = 12.sp, color = Gray,
-            )
-            TextButton(onClick = actions.requestLocation) { Text("Разрешить доступ к местоположению") }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(15, 30, 60, 120, 300).forEach { sec ->
+                Choice(if (sec < 60) "${sec}с" else "${sec / 60}м", st.liveIntervalSec == sec) { set { it.copy(liveIntervalSec = sec) } }
+            }
         }
-        var city by remember { mutableStateOf(st.city) }
-        var cityMsg by remember { mutableStateOf("") }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(city, { city = it }, label = { Text("Запасной город") }, singleLine = true, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                scope.launch {
-                    val r = withContext(Dispatchers.IO) { Weather.geocode(city) }
-                    if (r == null) cityMsg = "Город не найден" else {
-                        set { it.copy(city = r.first, cityLat = r.second, cityLon = r.third) }
-                        cityMsg = "Сохранено: ${r.first}"
-                        Scheduler.refreshNow(ctx)
-                    }
-                }
-            }) { Text("Найти") }
+        SwitchRow("Только когда открыты биржи США/Европы", st.liveMarketHoursOnly) { v -> set { it.copy(liveMarketHoursOnly = v) } }
+        Text(
+            "Пока режим включён, в шторке висит тихое уведомление — так Android разрешает обновлять цены чаще, чем раз в 15 минут. " +
+                "Цены США почти мгновенные, европейские ETF — с задержкой около 15 минут. Чем чаще обновление, тем больше расход батареи.",
+            fontSize = 12.sp, color = Gray,
+        )
+
+        Section("Фон приложения")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = actions.pickAppImage) { Text("Выбрать картинку") }
+            if (st.appBgImage) OutlinedButton(onClick = actions.clearAppImage) { Text("Убрать") }
         }
-        if (cityMsg.isNotEmpty()) Text(cityMsg, fontSize = 12.sp, color = Gray)
+        if (st.appBgImage) {
+            Text("Затемнение картинки: ${(st.appBgDim * 100).toInt()}%")
+            Slider(value = st.appBgDim, onValueChange = { v -> set { it.copy(appBgDim = v) } }, valueRange = 0f..0.95f)
+        }
 
         Section("Вид виджета")
         Text("Цвет фона")
@@ -741,3 +753,125 @@ fun ColorRow(colors: List<Long>, selected: Long, onPick: (Long) -> Unit) {
 fun trimNum(v: Double): String =
     if (v == Math.floor(v) && kotlin.math.abs(v) < 1e9) v.toLong().toString()
     else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+
+// ================= Цены =================
+
+@Composable
+fun PricesScreen(data: AppData, onOpen: (String) -> Unit) {
+    val st = data.settings
+    val rows = data.stocks.filter { it.mode != Mode.NONE }
+        .sortedByDescending { s -> data.quotes[s.symbol]?.let { q -> Calc.buyPrice(s, st)?.let { (it / q.price - 1) * 100 } } ?: -999.0 }
+    val surface = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+        item {
+            Text(
+                "Цель аналитиков — средняя по Yahoo Finance, обновляется раз в день. Докупка — ваш порог «купить» (−${st.buyPct.toInt()}% к справедливой) или уровень для ETF.",
+                fontSize = 12.sp, color = Gray, modifier = Modifier.padding(8.dp),
+            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                listOf("Тикер" to 1.1f, "Аналитики" to 1.3f, "Справедл." to 1.1f, "Сейчас" to 1.1f, "Докупка" to 1.1f).forEach { (t, w) ->
+                    Text(t, Modifier.weight(w), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Gray)
+                }
+            }
+        }
+        items(rows, key = { it.symbol }) { s ->
+            val q = data.quotes[s.symbol]
+            val cur = q?.currency ?: if (s.symbol.contains('.')) "EUR" else "USD"
+            val buy = Calc.buyPrice(s, st)
+            val inZone = q != null && buy != null && q.price <= buy
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                    .background(surface, RoundedCornerShape(12.dp))
+                    .clickable { onOpen(s.symbol) }
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(Fmt.ticker(s.symbol), Modifier.weight(1.1f), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Column(Modifier.weight(1.3f)) {
+                    Text(s.analystTarget?.let { Fmt.money(it, cur) } ?: "—", fontSize = 13.sp)
+                    if (s.analystTarget != null && q != null) {
+                        Text(
+                            Fmt.pct((s.analystTarget / q.price - 1) * 100) + (s.analystCount?.let { " · $it" } ?: ""),
+                            fontSize = 10.sp, color = Gray,
+                        )
+                    }
+                }
+                Text(s.fairValue?.takeIf { s.mode == Mode.FAIR }?.let { Fmt.money(it, cur) } ?: "—", Modifier.weight(1.1f), fontSize = 13.sp)
+                Text(q?.let { Fmt.money(it.price, cur) } ?: "…", Modifier.weight(1.1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (inZone) Green else MaterialTheme.colorScheme.onSurface)
+                Text(buy?.let { Fmt.money(it, cur) } ?: "—", Modifier.weight(1.1f), fontSize = 13.sp, color = LightGreen)
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+// ================= Новости и отчёты =================
+
+@Composable
+fun NewsScreen(data: AppData) {
+    val ctx = LocalContext.current
+    var onlyRed by remember { mutableStateOf(false) }
+    val fmt = remember { SimpleDateFormat("dd.MM HH:mm", Locale("ru")) }
+    val surface = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+    val earnings = data.stocks.mapNotNull { s -> s.earningsDate?.let { d -> Calc.daysLeft(d)?.takeIf { it >= 0 }?.let { Triple(s, d, it) } } }
+        .sortedBy { it.third }
+    val news = data.news.filter { !onlyRed || it.rating == 0 }
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
+        // Окошко: сводка за сутки (приходит в 8:00)
+        item {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(16.dp)).padding(14.dp)) {
+                val (title, text) = if (data.summaryText != null) (data.summaryTitle ?: "Сводка") to data.summaryText
+                else com.vel.portfoliowidget.logic.Engine.summaryText(data)
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                if (data.summaryTime > 0) Text("от " + fmt.format(Date(data.summaryTime)), fontSize = 11.sp, color = Gray)
+                Spacer(Modifier.height(6.dp))
+                Text(text, fontSize = 13.sp)
+            }
+        }
+        // Отчёты компаний
+        item { Text("Отчёты компаний", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
+        if (earnings.isEmpty()) item { Text("Даты пока не загружены", color = Gray, fontSize = 13.sp) }
+        items(earnings, key = { "e" + it.first.symbol }) { (s, date, days) ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 2.dp).background(surface, RoundedCornerShape(10.dp)).padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(Fmt.ticker(s.symbol), fontWeight = FontWeight.Bold, modifier = Modifier.width(64.dp))
+                Text(s.name, Modifier.weight(1f), fontSize = 13.sp, color = Gray, maxLines = 1)
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(LocalDate.parse(date).let { String.format(Locale.US, "%02d.%02d.%d", it.dayOfMonth, it.monthValue, it.year) }, fontSize = 13.sp)
+                    Text(
+                        when (days) { 0L -> "сегодня"; 1L -> "завтра"; else -> "через $days ${Calc.daysWord(days)}" },
+                        fontSize = 11.sp, color = if (days <= 3) Orange else Gray,
+                    )
+                }
+            }
+        }
+        // Новости
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Новости за неделю", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Choice(if (onlyRed) "Все" else "Только 🔴", false) { onlyRed = !onlyRed }
+            }
+            Text("🟢 хороший сигнал · 🟡 следить · 🔴 плохой сигнал. Оценка по ключевым словам, это ориентир, а не вердикт.", fontSize = 11.sp, color = Gray)
+        }
+        if (news.isEmpty()) item { Text("Новости загружаются раз в час", color = Gray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp)) }
+        items(news, key = { "n" + it.link + it.time }) { n ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp).background(surface, RoundedCornerShape(10.dp))
+                    .clickable { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(n.link))) } }
+                    .padding(10.dp),
+            ) {
+                Box(Modifier.padding(top = 5.dp).size(10.dp).background(when (n.rating) { 2 -> Green; 0 -> Color(0xFFE5484D); else -> Color(0xFFF5C542) }, CircleShape))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(n.title, fontSize = 14.sp)
+                    Text("${n.topic} · ${n.source} · ${fmt.format(Date(n.time))}", fontSize = 11.sp, color = Gray)
+                }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}

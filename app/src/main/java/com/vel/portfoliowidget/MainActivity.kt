@@ -36,6 +36,16 @@ class MainActivity : ComponentActivity() {
             updateLocation()
         }
 
+    private val pickAppImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) thread {
+            val ok = ImageUtil.saveAppBackground(this, uri)
+            runOnUiThread {
+                if (ok) Store.editSettings(this) { it.copy(appBgImage = true, appBgStamp = System.currentTimeMillis()) }
+                else Toast.makeText(this, "Не удалось открыть картинку", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private val pickImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) thread {
             val ok = ImageUtil.saveWidgetBackground(this, uri)
@@ -57,9 +67,8 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else if (Store.get(this).settings.useGps && !LocationHelper.hasPermission(this)) {
-            requestLocation()
         }
+        if (Store.get(this).settings.liveMode) com.vel.portfoliowidget.logic.LiveService.start(this)
 
         val actions = Actions(
             requestLocation = ::requestLocation,
@@ -74,6 +83,11 @@ class MainActivity : ComponentActivity() {
             refresh = {
                 Scheduler.refreshNow(this)
                 Toast.makeText(this, "Обновляю котировки и погоду…", Toast.LENGTH_SHORT).show()
+            },
+            pickAppImage = { pickAppImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            clearAppImage = {
+                ImageUtil.clearApp(this)
+                Store.editSettings(this) { it.copy(appBgImage = false) }
             },
             testAlarm = {
                 Notifier.alarm(

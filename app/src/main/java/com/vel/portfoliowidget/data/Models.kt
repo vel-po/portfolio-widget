@@ -19,6 +19,9 @@ data class Stock(
     val showInWidget: Boolean = true,
     val earningsDate: String? = null,   // yyyy-MM-dd
     val earningsAuto: Boolean = true,
+    val analystTarget: Double? = null,
+    val analystCount: Int? = null,
+    val analystRec: String? = null,
 )
 
 @Serializable
@@ -58,7 +61,23 @@ data class Settings(
     val widgetFont: String = "sans",
     val widgetBgImage: Boolean = false,
     val widgetMaxRows: Int = 7,
+    val liveMode: Boolean = false,          // котировки в реальном времени, пока открыты биржи
+    val liveIntervalSec: Int = 60,
+    val liveMarketHoursOnly: Boolean = true,
+    val appBgImage: Boolean = false,        // своя картинка фоном в приложении
+    val appBgDim: Float = 0.6f,             // насколько затемнять/осветлять картинку
+    val appBgStamp: Long = 0,               // меняется при выборе новой картинки
 )
+
+@Serializable
+data class NewsItem(
+    val title: String,          // на русском
+    val original: String,       // на английском
+    val link: String,
+    val source: String,
+    val time: Long,
+    val topic: String,          // тикер или «ФРС», «Бразилия»
+    val rating: Int,            // 2 хорошо, 1 следить, 0 плохо
 
 @Serializable
 data class Quote(
@@ -104,9 +123,35 @@ data class AppData(
     val gpsLon: Double? = null,
     val gpsCity: String? = null,
     val lastUpdate: Long = 0,
+    val news: List<NewsItem> = emptyList(),
+    val lastNewsFetch: Long = 0,
+    val lastAnalystFetchDay: String? = null,
+    val defaultsVersion: Int = 1,
+    val summaryTitle: String? = null,       // последняя утренняя сводка — окошко на странице «Новости»
+    val summaryText: String? = null,
+    val summaryTime: Long = 0,
 )
 
 object Defaults {
+    const val VERSION = 2
+
+    // Добавлено 10.12.2026: Amundi Global Memory Chips (UNIC, Euronext Paris), уровни по графику за год.
+    val UNIC = Stock("UNIC.PA", "Чипы памяти (UNIC)", Mode.LEVELS, buyLevel = 13.5, strongLevel = 12.0, earningsAuto = false)
+
+    /** Темы новостей вне компаний: ставка ФРС и Бразилия (важно для NU). */
+    val macroTopics = listOf(
+        "ФРС" to "Federal Reserve interest rate decision",
+        "Бразилия" to "Brazil central bank Selic real economy",
+    )
+
+    /** При обновлении приложения добавляем новые бумаги, не трогая ваши правки. */
+    fun migrate(d: AppData): AppData {
+        if (d.defaultsVersion >= VERSION) return d
+        var stocks = d.stocks
+        if (stocks.none { it.symbol == UNIC.symbol }) stocks = stocks + UNIC
+        return d.copy(stocks = stocks, defaultsVersion = VERSION)
+    }
+
     // Справедливые цены посчитаны 4 декабря 2026: прогноз прибыли × обычный множитель с запасом.
     val stocks = listOf(
         Stock("NVDA", "Nvidia", fairValue = 220.0),
@@ -121,6 +166,7 @@ object Defaults {
         Stock("VUAA.DE", "Vanguard S&P 500", Mode.LEVELS, buyLevel = 128.0, strongLevel = 124.0, earningsAuto = false),
         Stock("GRID.DE", "Smart Grid ETF", Mode.LEVELS, buyLevel = 48.0, strongLevel = 46.0, earningsAuto = false),
         Stock("EGLN.F", "Золото (EGLN)", Mode.LEVELS, buyLevel = 62.0, strongLevel = 60.0, earningsAuto = false),
+        UNIC,
         Stock("RXRX", "Recursion", Mode.NONE, showInWidget = false, earningsAuto = false),
         Stock("SCHD", "Schwab Dividend", Mode.NONE, showInWidget = false, earningsAuto = false),
         Stock("URA", "Uranium ETF", Mode.NONE, showInWidget = false, earningsAuto = false),

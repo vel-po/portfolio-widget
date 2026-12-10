@@ -19,7 +19,13 @@ import com.vel.portfoliowidget.net.Market
 import com.vel.portfoliowidget.net.Weather
 import com.vel.portfoliowidget.widget.WidgetRenderer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import com.vel.portfoliowidget.data.Defaults
+import com.vel.portfoliowidget.data.NewsItem
+import com.vel.portfoliowidget.net.News
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -51,60 +57,77 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
 object Engine {
 
-    /** Загрузить котировки, погоду и даты отчётов. */
-    fun fetch(ctx: Context) {
+    /** Только котировки, параллельно — для режима реального времени. */
+    suspend fun fetchQuotes(ctx: Context) = coroutineScope {
+        val d = Store.get(ctx)
+        val symbols = (d.stocks.map { it.symbol } + d.options.map { it.symbol }).distinct()
+        val got = symbols.map { s -> async(Dispatchers.IO) { s to Market.quote(s) } }.awaitAll()
+            .mapNotNull { (s, q) -> q?.let { s to it } }.toMap()
+        Store.update(ctx) { cur -> cur.copy(quotes = cur.quotes + got, lastUpdate = System.currentTimeMillis()) }
+    }
+
+    /** Полное обновление: котировки, раз в день цели аналитиков и даты отчётов, раз в час новости. */
+    suspend fun fetch(ctx: Context) {
+        Store.update(ctx) { Defaults.migrate(it) }
+        fetchQuotes(ctx)
         val d = Store.get(ctx)
         val today = LocalDate.now().toString()
-
-        val symbols = (d.stocks.map { it.symbol } + d.options.map { it.symbol }).distinct()
-        val quotes = d.quotes.toMutableMap()
-        for (s in symbols) Market.quote(s)?.let { quotes[s] = it }
-
-        // Погода: геопозиция, если разрешена, иначе город из настроек.
-        val st = d.settings
-        var lat = st.cityLat
-        var lon = st.cityLon
-        var city = st.city
-        var gpsLat = d.gpsLat
-        var gpsLon = d.gpsLon
-        var gpsCity = d.gpsCity
-        if (st.useGps) {
-            val loc = LocationHelper.last(ctx)
-            if (loc != null) {
-                gpsLat = loc.latitude
-                gpsLon = loc.longitude
-                gpsCity = LocationHelper.cityName(ctx, loc.latitude, loc.longitude) ?: gpsCity
-            }
-            if (gpsLat != null && gpsLon != null) {
-                lat = gpsLat
-                lon = gpsLon
-                city = gpsCity ?: "Моё место"
-            }
-        }
-        val weather = Weather.fetch(lat, lon, city) ?: d.weather
+        val usStocks = d.stocks.filter { !it.symbol.contains('.') && it.mode != Mode.LEVELS }
 
         // Отчёты: раз в день.
         var earnings: Map<String, String>? = null
         if (d.lastEarningsFetchDay != today) {
-            val auto = d.stocks.filter { it.earningsAuto && !it.symbol.contains('.') }.map { it.symbol }
-            earnings = Market.earnings(auto)
+            earnings = Market.earnings(d.stocks.filter { it.earningsAuto && !it.symbol.contains('.') }.map { it.symbol })
+        }
+        // Цели аналитиков: раз в день.
+        var analysts: Map<String, Market.Analyst>? = null
+        if (d.lastAnalystFetchDay != today) {
+            analysts = Market.analysts(usStocks.map { it.symbol }).takeIf { it.isNotEmpty() }
+        }
+        // Новости: раз в час.
+        var news: List<NewsItem>? = null
+        if (System.currentTimeMillis() - d.lastNewsFetch > 60 * 60 * 1000L) {
+            news = fetchNews(d)
         }
 
         Store.update(ctx) { cur ->
             cur.copy(
-                quotes = quotes,
-                weather = weather,
-                gpsLat = gpsLat,
-                gpsLon = gpsLon,
-                gpsCity = gpsCity,
-                lastUpdate = System.currentTimeMillis(),
                 lastEarningsFetchDay = if (earnings != null) today else cur.lastEarningsFetchDay,
-                stocks = if (earnings == null) cur.stocks else cur.stocks.map { s ->
-                    val date = earnings[s.symbol]
-                    if (s.earningsAuto && date != null) s.copy(earningsDate = date) else s
+                lastAnalystFetchDay = if (analysts != null) today else cur.lastAnalystFetchDay,
+                news = news ?: cur.news,
+                lastNewsFetch = if (news != null) System.currentTimeMillis() else cur.lastNewsFetch,
+                stocks = cur.stocks.map { s ->
+                    var x = s
+                    val date = earnings?.get(s.symbol)
+                    if (s.earningsAuto && date != null) x = x.copy(earningsDate = date)
+                    analysts?.get(s.symbol)?.let { a -> x = x.copy(analystTarget = a.target, analystCount = a.count, analystRec = a.rec) }
+                    x
                 },
             )
         }
+    }
+
+    private fun fetchNews(d: com.vel.portfoliowidget.data.AppData): List<NewsItem>? {
+        val topics = d.stocks.filter { it.mode != Mode.NONE || it.symbol == "RXRX" }
+            .map { Fmt.ticker(it.symbol) to newsQuery(it) } + Defaults.macroTopics
+        val raw = topics.flatMap { (topic, q) -> News.rss(q, max = 4).map { topic to it } }
+        if (raw.isEmpty()) return null
+        val unique = raw.distinctBy { it.second.title }.sortedByDescending { it.second.time }.take(60)
+        val ru = unique.chunked(15).flatMap { chunk -> News.translate(chunk.map { it.second.title }) }
+        return unique.mapIndexed { i, (topic, r) ->
+            NewsItem(ru.getOrElse(i) { r.title }, r.title, r.link, r.source, r.time, topic, News.rate(r.title))
+        }
+    }
+
+    private fun newsQuery(s: com.vel.portfoliowidget.data.Stock): String = when (Fmt.ticker(s.symbol)) {
+        "NU" -> "Nu Holdings Nubank"
+        "TSM" -> "TSMC stock"
+        "GOOGL" -> "Alphabet Google stock"
+        "VUAA" -> "S&P 500"
+        "GRID" -> "smart grid stocks"
+        "EGLN" -> "gold price"
+        "UNIC" -> "memory chip stocks DRAM HBM"
+        else -> "${s.name} stock"
     }
 
     /** Проверить все сигналы и отправить уведомления. */
@@ -235,6 +258,7 @@ object Engine {
             summaryDay = today.toString()
             val (title, text) = summaryText(d)
             Notifier.summary(ctx, title, text)
+            Store.update(ctx) { it.copy(summaryTitle = title, summaryText = text, summaryTime = System.currentTimeMillis()) }
             events += Event("summary", 0, title, text)
         }
 
@@ -252,9 +276,7 @@ object Engine {
     fun summaryText(d: com.vel.portfoliowidget.data.AppData): Pair<String, String> {
         val st = d.settings
         val w = d.weather
-        val title = if (w != null) {
-            "Доброе утро · ${Weather.icon(w.code)} ${Math.round(w.temp)}° ${w.city}"
-        } else "Доброе утро"
+        val title = "Сводка за сутки · " + java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale("ru")).format(LocalDate.now())
         val inZone = d.stocks.mapNotNull { s ->
             val q = d.quotes[s.symbol] ?: return@mapNotNull null
             val v = Calc.view(s, q, st)
@@ -267,7 +289,13 @@ object Engine {
             if (ch <= -2) Fmt.ticker(s.symbol) to ch else null
         }.sortedBy { it.second }.take(5)
         val parts = mutableListOf<String>()
-        if (w != null) parts += "${Weather.describe(w.code)}, днём ${Math.round(w.todayMax)}°/${Math.round(w.todayMin)}°."
+        val dayAgo = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        val fresh = d.news.filter { it.time >= dayAgo }
+        if (fresh.isNotEmpty()) {
+            parts += "Новости: 🟢 ${fresh.count { it.rating == 2 }} · 🟡 ${fresh.count { it.rating == 1 }} · 🔴 ${fresh.count { it.rating == 0 }}."
+            fresh.filter { it.rating == 0 }.take(3).forEach { parts += "🔴 ${it.topic}: ${it.title}" }
+            fresh.filter { it.rating == 2 }.take(2).forEach { parts += "🟢 ${it.topic}: ${it.title}" }
+        }
         parts += if (inZone.isEmpty()) "В зоне покупки пока ничего." else "В зоне покупки: " + inZone.joinToString(", ") + "."
         if (movers.isNotEmpty()) parts += "Подешевели за день: " + movers.joinToString(", ") { "${it.first} ${Fmt.pct(it.second, 1)}" } + "."
         val soon = d.stocks.mapNotNull { s ->
@@ -276,7 +304,7 @@ object Engine {
             if (days in 0..7) "${Fmt.ticker(s.symbol)} ($date)" else null
         }
         if (soon.isNotEmpty()) parts += "Отчёты на неделе: " + soon.joinToString(", ") + "."
-        return title to parts.joinToString(" ")
+        return title to parts.joinToString("\n")
     }
 
     /** Отложить сигнал: на час или до утра. */

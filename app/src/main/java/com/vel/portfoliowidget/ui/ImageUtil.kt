@@ -10,10 +10,32 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 
 object ImageUtil {
     private fun file(ctx: Context) = File(ctx.filesDir, "widget_bg.png")
+
+    private fun appFile(ctx: Context) = File(ctx.filesDir, "app_bg.jpg")
+
+    fun saveAppBackground(ctx: Context, uri: Uri): Boolean = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 1200 && bounds.outHeight / (sample * 2) >= 1200) sample *= 2
+        val bmp = ctx.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return false
+        appFile(ctx).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        true
+    }.getOrDefault(false)
+
+    fun loadAppBackground(ctx: Context): androidx.compose.ui.graphics.ImageBitmap? =
+        runCatching { BitmapFactory.decodeFile(appFile(ctx).absolutePath)?.asImageBitmap() }.getOrNull()
+
+    fun clearApp(ctx: Context) {
+        appFile(ctx).delete()
+    }
 
     fun clear(ctx: Context) {
         file(ctx).delete()

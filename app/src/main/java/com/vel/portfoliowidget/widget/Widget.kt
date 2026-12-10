@@ -17,8 +17,9 @@ import com.vel.portfoliowidget.data.Store
 import com.vel.portfoliowidget.logic.Calc
 import com.vel.portfoliowidget.logic.StockView
 import com.vel.portfoliowidget.logic.Fmt
+import com.vel.portfoliowidget.logic.Markets
+import android.os.SystemClock
 import com.vel.portfoliowidget.logic.Scheduler
-import com.vel.portfoliowidget.net.Weather
 import java.io.File
 import java.time.LocalDate
 import java.time.format.TextStyle
@@ -39,6 +40,7 @@ class PortfolioWidget : AppWidgetProvider() {
         when (intent.action) {
             ACT_SOUND -> Store.editSettings(ctx) { it.copy(soundOn = !it.soundOn) }
             ACT_NOTIF -> Store.editSettings(ctx) { it.copy(notificationsOn = !it.notificationsOn) }
+            ACT_RENDER -> WidgetRenderer.updateAll(ctx)
             ACT_REFRESH -> {
                 Scheduler.refreshNow(ctx)
                 WidgetRenderer.updateAll(ctx)
@@ -50,6 +52,7 @@ class PortfolioWidget : AppWidgetProvider() {
         const val ACT_SOUND = "com.vel.portfoliowidget.W_SOUND"
         const val ACT_NOTIF = "com.vel.portfoliowidget.W_NOTIF"
         const val ACT_REFRESH = "com.vel.portfoliowidget.W_REFRESH"
+        const val ACT_RENDER = "com.vel.portfoliowidget.W_RENDER"
     }
 }
 
@@ -68,6 +71,18 @@ object Fonts {
 }
 
 object WidgetRenderer {
+    /** Перерисовать виджет, когда какая-то биржа откроется или закроется. */
+    fun scheduleNextChange(ctx: Context, at: java.time.ZonedDateTime) {
+        runCatching {
+            val am = ctx.getSystemService(android.app.AlarmManager::class.java)
+            val pi = PendingIntent.getBroadcast(
+                ctx, 704, Intent(ctx, PortfolioWidget::class.java).setAction(PortfolioWidget.ACT_RENDER),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            am.setAndAllowWhileIdle(android.app.AlarmManager.RTC, at.toInstant().toEpochMilli() + 2000, pi)
+        }
+    }
+
     fun updateAll(ctx: Context) {
         runCatching {
             val mgr = AppWidgetManager.getInstance(ctx)
@@ -120,34 +135,47 @@ object WidgetRenderer {
         rv.setInt(R.id.bg_color, "setColorFilter", s.widgetBgColor.toInt() or (0xFF shl 24))
         rv.setInt(R.id.bg_color, "setImageAlpha", s.widgetBgAlpha.coerceIn(0, 255))
 
-        // Погода слева.
-        val w = d.weather
-        val big = s.widgetTempSize
+        // Слева: часы, дата и три биржи с живым обратным отсчётом.
         val small = s.widgetTextSize
-        if (w != null) {
-            rv.setTextViewText(R.id.w_temp, "${Math.round(w.temp)}°")
-            rv.setTextViewText(R.id.w_city, w.city)
-            rv.setTextViewText(R.id.w_cond, "${Weather.icon(w.code)} ${Weather.describe(w.code)} ${Math.round(w.todayMax)}°/${Math.round(w.todayMin)}°")
-            val fc = w.days.take(3).joinToString("   ") { day ->
-                val dow = runCatching {
-                    LocalDate.parse(day.date).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale("ru"))
-                }.getOrDefault("")
-                "$dow ${Math.round(day.max)}°/${Math.round(day.min)}°"
+        rv.setTextColor(R.id.w_clock, textColor)
+        rv.setTextViewTextSize(R.id.w_clock, TypedValue.COMPLEX_UNIT_SP, s.widgetTempSize * 0.85f)
+        rv.setTextColor(R.id.w_date, dim)
+        rv.setTextViewTextSize(R.id.w_date, TypedValue.COMPLEX_UNIT_SP, small - 2)
+        val now = java.time.ZonedDateTime.now()
+        val marketRows = listOf(
+            Triple(R.id.m1_name, R.id.m1_dot, R.id.m1_timer) to R.id.m1_text,
+            Triple(R.id.m2_name, R.id.m2_dot, R.id.m2_timer) to R.id.m2_text,
+            Triple(R.id.m3_name, R.id.m3_dot, R.id.m3_timer) to R.id.m3_text,
+        )
+        Markets.all.forEachIndexed { i, m ->
+            val (ids, textId) = marketRows[i]
+            val (nameId, dotId, timerId) = ids
+            val st = Markets.status(m, now)
+            rv.setTextViewText(nameId, "${m.flag} ${m.name}")
+            rv.setTextColor(nameId, textColor)
+            rv.setTextViewTextSize(nameId, TypedValue.COMPLEX_UNIT_SP, small - 1)
+            rv.setImageViewResource(dotId, if (st.open) R.drawable.dot_strong else R.drawable.dot_none)
+            val ms = java.time.Duration.between(now, st.next).toMillis()
+            if (ms in 0 until 12 * 60 * 60 * 1000L) {
+                // Живой обратный отсчёт: тикает сам, без обновления виджета
+                rv.setViewVisibility(timerId, View.VISIBLE)
+                rv.setViewVisibility(textId, View.GONE)
+                rv.setChronometer(timerId, SystemClock.elapsedRealtime() + ms, if (st.open) "закр. %s" else "откр. %s", true)
+                rv.setChronometerCountDown(timerId, true)
+                rv.setTextColor(timerId, if (st.open) 0xFF7CFC9A.toInt() else dim)
+                rv.setTextViewTextSize(timerId, TypedValue.COMPLEX_UNIT_SP, small - 2)
+            } else {
+                val local = st.next.withZoneSameInstant(java.time.ZoneId.systemDefault())
+                val dow = local.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale("ru"))
+                rv.setViewVisibility(timerId, View.GONE)
+                rv.setViewVisibility(textId, View.VISIBLE)
+                rv.setTextViewText(textId, (if (st.open) "закр. " else "откр. ") + "$dow " + String.format(Locale.US, "%02d:%02d", local.hour, local.minute))
+                rv.setTextColor(textId, dim)
+                rv.setTextViewTextSize(textId, TypedValue.COMPLEX_UNIT_SP, small - 2)
             }
-            rv.setTextViewText(R.id.w_forecast, fc)
-        } else {
-            rv.setTextViewText(R.id.w_temp, "—")
-            rv.setTextViewText(R.id.w_city, "Погода загружается")
-            rv.setTextViewText(R.id.w_cond, "")
-            rv.setTextViewText(R.id.w_forecast, "")
         }
-        rv.setTextViewTextSize(R.id.w_temp, TypedValue.COMPLEX_UNIT_SP, big)
-        rv.setTextViewTextSize(R.id.w_city, TypedValue.COMPLEX_UNIT_SP, small + 2)
-        rv.setTextViewTextSize(R.id.w_cond, TypedValue.COMPLEX_UNIT_SP, small)
-        rv.setTextViewTextSize(R.id.w_forecast, TypedValue.COMPLEX_UNIT_SP, small - 2)
-        listOf(R.id.w_temp, R.id.w_city).forEach { rv.setTextColor(it, textColor) }
-        listOf(R.id.w_cond, R.id.w_forecast).forEach { rv.setTextColor(it, dim) }
         rv.setOnClickPendingIntent(R.id.weather_block, open(ctx, null, 500))
+        scheduleNextChange(ctx, Markets.nextChange(now))
 
         // Акции справа: самые интересные сверху.
         rv.removeAllViews(R.id.stocks)
@@ -207,7 +235,16 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.btn_refresh, bcast(ctx, PortfolioWidget.ACT_REFRESH, 703))
 
         val quiet = Calc.isQuiet(s)
-        rv.setViewVisibility(R.id.w_night, if (quiet) View.VISIBLE else View.GONE)
+        val upd = if (d.lastUpdate > 0) java.text.SimpleDateFormat("HH:mm", Locale.US).format(java.util.Date(d.lastUpdate)) else "—"
+        rv.setTextViewText(
+            R.id.w_night,
+            when {
+                quiet -> "🌙 ночной режим · $upd"
+                s.liveMode && Markets.tradingNow() -> "● онлайн · $upd"
+                else -> "обновлено $upd"
+            },
+        )
+        rv.setViewVisibility(R.id.w_night, View.VISIBLE)
         rv.setTextColor(R.id.w_night, dim)
         rv.setTextViewTextSize(R.id.w_night, TypedValue.COMPLEX_UNIT_SP, small - 3)
         return rv
