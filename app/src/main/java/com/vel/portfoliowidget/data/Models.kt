@@ -78,6 +78,7 @@ data class NewsItem(
     val time: Long,
     val topic: String,          // тикер или «ФРС», «Бразилия»
     val rating: Int,            // 2 хорошо, 1 следить, 0 плохо
+)
 
 @Serializable
 data class Quote(
