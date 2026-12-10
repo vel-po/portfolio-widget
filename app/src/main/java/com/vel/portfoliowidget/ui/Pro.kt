@@ -197,27 +197,70 @@ fun PulseBar(data: AppData) {
 fun toEur(v: Double, currency: String, eurusd: Double?): Double =
     if (currency.uppercase() == "EUR" || eurusd == null || eurusd <= 0) v else v / eurusd
 
-/** Карточка портфеля: стоимость, прибыль за день и всего, круговая диаграмма. */
-@Composable
-fun PortfolioCard(data: AppData) {
+/** Валюта бумаги: по котировке, а если её нет — по бирже в тикере. */
+fun currencyOf(s: Stock, q: Quote?): String = q?.currency ?: if (s.symbol.contains('.')) "EUR" else "USD"
+
+data class PortfolioCalc(
+    val value: Double, val day: Double, val cost: Double,
+    val parts: List<Pair<String, Double>>, val noPrice: List<String>,
+)
+
+/** Стоимость портфеля в евро: бумаги без цены считаются по цене покупки, наличные — отдельной долей. */
+fun calcPortfolio(data: AppData, bySector: Boolean): PortfolioCalc {
     val eurusd = data.quotes["EURUSD=X"]?.price
-    val held = data.stocks.filter { (it.shares ?: 0.0) > 0 && data.quotes[it.symbol] != null }
-    if (held.isEmpty()) return
-    var bySector by remember { mutableStateOf(true) }
     var value = 0.0; var day = 0.0; var cost = 0.0
     val parts = mutableMapOf<String, Double>()
-    held.forEach { s ->
-        val q = data.quotes[s.symbol]!!
+    val noPrice = mutableListOf<String>()
+    data.stocks.filter { (it.shares ?: 0.0) > 0 }.forEach { s ->
+        val q = data.quotes[s.symbol]
+        val cur = currencyOf(s, q)
         val n = s.shares!!
-        val v = toEur(n * q.price, q.currency, eurusd)
+        val price = q?.price ?: s.avgCost ?: return@forEach
+        if (q == null) noPrice += Fmt.ticker(s.symbol)
+        val v = toEur(n * price, cur, eurusd)
         value += v
-        q.prevClose?.let { day += toEur(n * (q.price - it), q.currency, eurusd) }
-        s.avgCost?.let { cost += toEur(n * it, q.currency, eurusd) }
+        q?.prevClose?.let { day += toEur(n * (q.price - it), cur, eurusd) }
+        s.avgCost?.let { cost += toEur(n * it, cur, eurusd) }
         val key = if (bySector) (s.sector ?: "Другое") else Fmt.ticker(s.symbol)
         parts[key] = (parts[key] ?: 0.0) + v
     }
-    val total = value - cost
-    val slices = parts.entries.sortedByDescending { it.value }
+    val cash = data.settings.cashEur
+    if (cash > 0) { value += cash; cost += cash; parts["Наличные"] = (parts["Наличные"] ?: 0.0) + cash }
+    return PortfolioCalc(value, day, cost, parts.entries.sortedByDescending { it.value }.map { it.key to it.value }, noPrice)
+}
+
+@Composable
+private fun Donut(slices: List<Pair<String, Double>>, total: Double, size: Int, stroke: Float, center: String? = null) {
+    Box(contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size.dp)) {
+            var start = -90f
+            slices.forEachIndexed { i, (_, v) ->
+                val sweep = (v / total * 360).toFloat()
+                drawArc(
+                    Pro.sectorColors[i % Pro.sectorColors.size], start, (sweep - 1.5f).coerceAtLeast(0.5f), false,
+                    topLeft = Offset(stroke / 2, stroke / 2), size = Size(this.size.width - stroke, this.size.height - stroke), style = Stroke(width = stroke),
+                )
+                start += sweep
+            }
+        }
+        center?.let { Text(it, fontSize = 13.sp, color = Pro.Sub, fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+/** Карточка портфеля: стоимость, прибыль, круговая диаграмма. Суммы можно скрыть кнопкой 👁. */
+@Composable
+fun PortfolioCard(data: AppData) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var bySector by remember { mutableStateOf(true) }
+    var editing by remember { mutableStateOf(false) }
+    val p = calcPortfolio(data, bySector)
+    if (p.value <= 0) {
+        OutlinedButton(onClick = { editing = true }, modifier = Modifier.fillMaxWidth()) { Text("Добавить мои позиции") }
+        if (editing) PositionsDialog(data) { editing = false }
+        return
+    }
+    val hide = data.settings.hideAmounts
+    val total = p.value - p.cost
 
     Column(
         Modifier.fillMaxWidth().padding(vertical = 6.dp)
@@ -225,40 +268,158 @@ fun PortfolioCard(data: AppData) {
             .border(1.dp, Pro.Line, RoundedCornerShape(20.dp))
             .padding(16.dp),
     ) {
-        Text("Мой портфель", fontSize = 13.sp, color = Pro.Sub)
-        Text(Fmt.money(value, "EUR"), fontFamily = Pro.Mono, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Pro.Text)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            PnL("За день", day, if (value - day > 0) day / (value - day) * 100 else null)
-            if (cost > 0) PnL("Всего", total, total / cost * 100)
-        }
-        Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Canvas(Modifier.size(110.dp)) {
-                var start = -90f
-                slices.forEachIndexed { i, e ->
-                    val sweep = (e.value / value * 360).toFloat()
-                    drawArc(Pro.sectorColors[i % Pro.sectorColors.size], start, sweep - 1.5f, false,
-                        topLeft = Offset(10f, 10f), size = Size(size.width - 20f, size.height - 20f), style = Stroke(width = 26f))
-                    start += sweep
-                }
+            Text(if (hide) "Состав портфеля" else "Мой портфель", fontSize = 13.sp, color = Pro.Sub, modifier = Modifier.weight(1f))
+            TextButton(onClick = { editing = true }) { Text("✎ Позиции", fontSize = 12.sp, color = Pro.Accent) }
+            TextButton(onClick = {
+                com.vel.portfoliowidget.data.Store.editSettings(ctx) { it.copy(hideAmounts = !it.hideAmounts) }
+            }) { Text(if (hide) "👁 Показать" else "🙈 Скрыть", fontSize = 12.sp, color = Pro.Accent) }
+        }
+        if (!hide) {
+            Text(Fmt.money(p.value, "EUR"), fontFamily = Pro.Mono, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Pro.Text)
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                PnL("За день", p.day, if (p.value - p.day > 0) p.day / (p.value - p.day) * 100 else null)
+                if (p.cost > 0) PnL("Всего", total, total / p.cost * 100)
             }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                slices.take(7).forEachIndexed { i, e ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).background(Pro.sectorColors[i % Pro.sectorColors.size], CircleShape))
-                        Spacer(Modifier.width(6.dp))
-                        Text(e.key, fontSize = 12.sp, color = Pro.Text, modifier = Modifier.weight(1f), maxLines = 1)
-                        Text(String.format(Locale.US, "%.0f%%", e.value / value * 100), fontFamily = Pro.Mono, fontSize = 12.sp, color = Pro.Sub)
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Donut(p.parts, p.value, 110, 26f)
+                Spacer(Modifier.width(14.dp))
+                Legend(p, Modifier.weight(1f), 7)
+            }
+        } else {
+            // Без сумм: крупная диаграмма и доли в процентах
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Donut(p.parts, p.value, 190, 40f, if (bySector) "${p.parts.size} секторов" else "${p.parts.size} позиций")
+            }
+            Spacer(Modifier.height(12.dp))
+            p.parts.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { (name, v) ->
+                        val i = p.parts.indexOfFirst { it.first == name }
+                        Row(Modifier.weight(1f).padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).background(Pro.sectorColors[i % Pro.sectorColors.size], CircleShape))
+                            Spacer(Modifier.width(6.dp))
+                            Text(name, fontSize = 13.sp, color = Pro.Text, modifier = Modifier.weight(1f), maxLines = 1)
+                            Text(String.format(Locale.US, "%.1f%%", v / p.value * 100), fontFamily = Pro.Mono, fontSize = 13.sp, color = Pro.Sub)
+                            Spacer(Modifier.width(10.dp))
+                        }
                     }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
+        }
+        if (p.noPrice.isNotEmpty()) {
+            Text(
+                "≈ Без цены: ${p.noPrice.joinToString()} — посчитаны по цене покупки. Проверьте тикер в «✎ Позиции».",
+                fontSize = 11.sp, color = Pro.Warn,
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TextButton(onClick = { bySector = true }) { Text("По секторам", color = if (bySector) Pro.Accent else Pro.Sub, fontSize = 12.sp) }
             TextButton(onClick = { bySector = false }) { Text("По бумагам", color = if (!bySector) Pro.Accent else Pro.Sub, fontSize = 12.sp) }
         }
     }
+    if (editing) PositionsDialog(data) { editing = false }
+}
+
+@Composable
+private fun Legend(p: PortfolioCalc, modifier: Modifier, max: Int) {
+    Column(modifier) {
+        p.parts.take(max).forEachIndexed { i, (name, v) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(Pro.sectorColors[i % Pro.sectorColors.size], CircleShape))
+                Spacer(Modifier.width(6.dp))
+                Text(name, fontSize = 12.sp, color = Pro.Text, modifier = Modifier.weight(1f), maxLines = 1)
+                Text(String.format(Locale.US, "%.0f%%", v / p.value * 100), fontFamily = Pro.Mono, fontSize = 12.sp, color = Pro.Sub)
+            }
+        }
+    }
+}
+
+/** Редактор позиций: количество, средняя цена, тикер на Yahoo и наличные. Всё сразу пересчитывает диаграмму. */
+@Composable
+fun PositionsDialog(data: AppData, onClose: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val rows = remember {
+        androidx.compose.runtime.mutableStateListOf<Triple<String, String, String>>().apply {
+            data.stocks.forEach { add(Triple(it.symbol, it.shares?.let(::trimNum) ?: "", it.avgCost?.let(::trimNum) ?: "")) }
+        }
+    }
+    val symbols = remember { androidx.compose.runtime.mutableStateListOf<String>().apply { data.stocks.forEach { add(it.symbol) } } }
+    var cash by remember { mutableStateOf(trimNum(data.settings.cashEur)) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Мои позиции") },
+        text = {
+            LazyColumn(Modifier.height(460.dp)) {
+                item {
+                    androidx.compose.material3.OutlinedTextField(
+                        cash, { cash = it }, label = { Text("Наличные на счёте, €") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                    )
+                    Text("Количество 0 или пусто — бумага не входит в портфель, но остаётся в списке.", fontSize = 11.sp, color = Pro.Sub, modifier = Modifier.padding(vertical = 6.dp))
+                }
+                items(rows.size) { i ->
+                    val (orig, sh, avg) = rows[i]
+                    val stock = data.stocks.firstOrNull { it.symbol == orig }
+                    val q = data.quotes[orig]
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Logo(stock, Fmt.ticker(orig), 28)
+                            Spacer(Modifier.width(8.dp))
+                            Text(Fmt.ticker(orig), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(
+                                q?.let { "цена " + Fmt.money(it.price, it.currency) } ?: "нет цены",
+                                fontSize = 11.sp, color = if (q == null) Pro.Warn else Pro.Sub,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            androidx.compose.material3.OutlinedTextField(
+                                sh, { rows[i] = Triple(orig, it, avg) }, label = { Text("Штук") }, singleLine = true, modifier = Modifier.weight(1f),
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                            )
+                            androidx.compose.material3.OutlinedTextField(
+                                avg, { rows[i] = Triple(orig, sh, it) }, label = { Text("Ср. цена") }, singleLine = true, modifier = Modifier.weight(1f),
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                            )
+                        }
+                        if (q == null || orig.contains('.')) {
+                            androidx.compose.material3.OutlinedTextField(
+                                symbols[i], { symbols[i] = it.trim().uppercase() }, label = { Text("Тикер на Yahoo (например VUAA.DE)") },
+                                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                com.vel.portfoliowidget.data.Store.edit(ctx) { d ->
+                    d.copy(
+                        settings = d.settings.copy(cashEur = cash.trim().replace(',', '.').toDoubleOrNull() ?: d.settings.cashEur),
+                        stocks = d.stocks.map { s ->
+                            val i = rows.indexOfFirst { it.first == s.symbol }
+                            if (i < 0) s else {
+                                val (_, sh, avg) = rows[i]
+                                val newSym = symbols[i].ifBlank { s.symbol }
+                                s.copy(
+                                    symbol = newSym,
+                                    shares = sh.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 },
+                                    avgCost = avg.trim().replace(',', '.').toDoubleOrNull(),
+                                )
+                            }
+                        },
+                    )
+                }
+                com.vel.portfoliowidget.logic.Scheduler.refreshNow(ctx)
+                onClose()
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } },
+    )
 }
 
 @Composable
@@ -318,7 +479,7 @@ fun ProStockRow(data: AppData, s: Stock, v: StockView, onOpen: (String) -> Unit)
                 },
                 fontSize = 12.sp, color = levelColor, modifier = Modifier.weight(1f), maxLines = 1,
             )
-            if (q != null && (s.shares ?: 0.0) > 0) {
+            if (q != null && (s.shares ?: 0.0) > 0 && !data.settings.hideAmounts) {
                 val pos = s.shares!! * q.price
                 Text(
                     Fmt.money(pos, q.currency) + (s.avgCost?.let { String.format(Locale.US, "  %+.1f%%", (q.price / it - 1) * 100) } ?: ""),

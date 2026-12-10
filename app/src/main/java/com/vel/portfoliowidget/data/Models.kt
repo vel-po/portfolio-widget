@@ -76,6 +76,8 @@ data class Settings(
     val appBgDim: Float = 0.6f,             // насколько затемнять/осветлять картинку
     val appBgStamp: Long = 0,               // меняется при выборе новой картинки
     val proTheme: Boolean = true,           // тёмная «биржевая» тема
+    val hideAmounts: Boolean = false,       // скрыть суммы — вместо них состав по секторам
+    val cashEur: Double = 17.61,            // наличные на счёте, €
 )
 
 @Serializable
