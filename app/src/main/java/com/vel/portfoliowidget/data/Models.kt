@@ -22,6 +22,14 @@ data class Stock(
     val analystTarget: Double? = null,
     val analystCount: Int? = null,
     val analystRec: String? = null,
+    val shares: Double? = null,         // сколько штук у вас
+    val avgCost: Double? = null,        // средняя цена покупки
+    val sector: String? = null,
+    val domain: String? = null,         // сайт компании — для логотипа
+    val epsActual: Double? = null,      // последний отчёт: прибыль на акцию
+    val epsEstimate: Double? = null,    // прогноз аналитиков
+    val epsSurprise: Double? = null,    // сюрприз, %
+    val epsQuarter: String? = null,
 )
 
 @Serializable
@@ -67,6 +75,7 @@ data class Settings(
     val appBgImage: Boolean = false,        // своя картинка фоном в приложении
     val appBgDim: Float = 0.6f,             // насколько затемнять/осветлять картинку
     val appBgStamp: Long = 0,               // меняется при выборе новой картинки
+    val proTheme: Boolean = true,           // тёмная «биржевая» тема
 )
 
 @Serializable
@@ -78,6 +87,7 @@ data class NewsItem(
     val time: Long,
     val topic: String,          // тикер или «ФРС», «Бразилия»
     val rating: Int,            // 2 хорошо, 1 следить, 0 плохо
+    val sourceUrl: String = "",
 )
 
 @Serializable
@@ -131,10 +141,36 @@ data class AppData(
     val summaryTitle: String? = null,       // последняя утренняя сводка — окошко на странице «Новости»
     val summaryText: String? = null,
     val summaryTime: Long = 0,
+    val sparks: Map<String, List<Double>> = emptyMap(),   // мини-графики за неделю
+    val lastSparkFetch: Long = 0,
 )
 
 object Defaults {
-    const val VERSION = 2
+    const val VERSION = 3
+
+    /** Пульс рынка в шапке. */
+    val pulse = listOf("^GSPC" to "S&P 500", "^IXIC" to "Nasdaq", "EURUSD=X" to "EUR/USD", "GC=F" to "Золото", "^VIX" to "VIX")
+
+    /** Позиции из IBKR на 10.12.2026: количество и средняя цена. Дальше — правится в приложении. */
+    private val holdings = mapOf(
+        "AMD" to (1.0 to 197.54), "AMZN" to (1.0 to 217.80), "ARM" to (1.0 to 110.47), "EGLN.F" to (11.0 to 70.61),
+        "ETN" to (1.0 to 408.75), "GOOGL" to (7.0085 to 300.05), "GRID.DE" to (14.0 to 56.02), "NU" to (201.0 to 13.00),
+        "NVDA" to (11.0032 to 170.76), "RXRX" to (55.0 to 4.40), "SCHD" to (8.2366 to 27.52), "SPYD.DE" to (7.9 to 74.82),
+        "TSM" to (6.0081 to 353.30), "UBER" to (17.0 to 71.03), "UNIC.PA" to (10.0 to 15.03), "URA" to (6.0 to 59.23),
+        "VUAA.DE" to (5.4 to 130.09),
+    )
+
+    private val meta = mapOf(
+        "NVDA" to ("Полупроводники" to "nvidia.com"), "AMD" to ("Полупроводники" to "amd.com"),
+        "TSM" to ("Полупроводники" to "tsmc.com"), "ARM" to ("Полупроводники" to "arm.com"),
+        "UNIC.PA" to ("Полупроводники" to "amundietf.com"), "GOOGL" to ("Техгиганты" to "google.com"),
+        "AMZN" to ("Техгиганты" to "amazon.com"), "NU" to ("Финтех" to "nubank.com.br"),
+        "UBER" to ("Платформы" to "uber.com"), "ETN" to ("Энергосети" to "eaton.com"),
+        "GRID.DE" to ("Энергосети" to "ftglobalportfolios.com"), "URA" to ("Уран" to "globalxetfs.com"),
+        "EGLN.F" to ("Золото" to "ishares.com"), "VUAA.DE" to ("Широкий рынок" to "vanguard.com"),
+        "SCHD" to ("Дивиденды" to "schwab.com"), "SPYD.DE" to ("Дивиденды" to "ssga.com"),
+        "RXRX" to ("Биотех" to "recursion.com"),
+    )
 
     // Добавлено 10.12.2026: Amundi Global Memory Chips (UNIC, Euronext Paris), уровни по графику за год.
     val UNIC = Stock("UNIC.PA", "Чипы памяти (UNIC)", Mode.LEVELS, buyLevel = 13.5, strongLevel = 12.0, earningsAuto = false)
@@ -150,6 +186,12 @@ object Defaults {
         if (d.defaultsVersion >= VERSION) return d
         var stocks = d.stocks
         if (stocks.none { it.symbol == UNIC.symbol }) stocks = stocks + UNIC
+        stocks = stocks.map { s ->
+            var x = s
+            holdings[s.symbol]?.let { (n, c) -> if (x.shares == null) x = x.copy(shares = n, avgCost = c) }
+            meta[s.symbol]?.let { (sec, dom) -> x = x.copy(sector = x.sector ?: sec, domain = x.domain ?: dom) }
+            x
+        }
         return d.copy(stocks = stocks, defaultsVersion = VERSION)
     }
 

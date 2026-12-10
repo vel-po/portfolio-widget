@@ -78,18 +78,34 @@ object Market {
         return c
     }
 
-    data class Analyst(val target: Double?, val count: Int?, val rec: String?)
+    data class Analyst(
+        val target: Double?, val count: Int?, val rec: String?,
+        val epsActual: Double? = null, val epsEstimate: Double? = null, val epsSurprise: Double? = null, val epsQuarter: String? = null,
+    )
+
+    /** Почасовые цены за 5 дней — для мини-графика. */
+    fun spark(symbol: String): List<Double> = runCatching {
+        val url = "https://query1.finance.yahoo.com/v8/finance/chart/${Http.enc(symbol)}?range=5d&interval=1h"
+        val r = JSONObject(Http.get(url)).getJSONObject("chart").getJSONArray("result").getJSONObject(0)
+        val closes = r.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0).getJSONArray("close")
+        (0 until closes.length()).mapNotNull { i -> if (closes.isNull(i)) null else closes.getDouble(i) }
+    }.getOrDefault(emptyList())
 
     /** Средняя цель аналитиков, их число и рекомендация (раз в день). */
     fun analysts(symbols: List<String>): Map<String, Analyst> {
         val out = mutableMapOf<String, Analyst>()
         val c = runCatching { crumb() }.getOrNull() ?: return out
         for (sym in symbols) runCatching {
-            val url = "https://query2.finance.yahoo.com/v10/finance/quoteSummary/${Http.enc(sym)}?modules=financialData&crumb=${Http.enc(c)}"
-            val fd = JSONObject(Http.get(url)).getJSONObject("quoteSummary").getJSONArray("result")
-                .getJSONObject(0).getJSONObject("financialData")
-            fun raw(k: String): Double? = fd.optJSONObject(k)?.let { if (it.has("raw")) it.getDouble("raw") else null }
-            out[sym] = Analyst(raw("targetMeanPrice"), raw("numberOfAnalystOpinions")?.toInt(), fd.optString("recommendationKey").ifBlank { null })
+            val url = "https://query2.finance.yahoo.com/v10/finance/quoteSummary/${Http.enc(sym)}?modules=financialData,earningsHistory&crumb=${Http.enc(c)}"
+            val res = JSONObject(Http.get(url)).getJSONObject("quoteSummary").getJSONArray("result").getJSONObject(0)
+            val fd = res.getJSONObject("financialData")
+            fun raw(o: JSONObject?, k: String): Double? = o?.optJSONObject(k)?.let { if (it.has("raw")) it.getDouble("raw") else null }
+            val last = res.optJSONObject("earningsHistory")?.optJSONArray("history")?.let { h -> if (h.length() > 0) h.getJSONObject(h.length() - 1) else null }
+            out[sym] = Analyst(
+                raw(fd, "targetMeanPrice"), raw(fd, "numberOfAnalystOpinions")?.toInt(), fd.optString("recommendationKey").ifBlank { null },
+                raw(last, "epsActual"), raw(last, "epsEstimate"), raw(last, "surprisePercent")?.times(100),
+                last?.optJSONObject("quarter")?.optString("fmt")?.ifBlank { null },
+            )
         }
         return out
     }
@@ -116,7 +132,7 @@ object Market {
 
 /** Новости: Google News RSS, перевод заголовков на русский и простая цветовая оценка. */
 object News {
-    data class Raw(val title: String, val link: String, val source: String, val time: Long)
+    data class Raw(val title: String, val link: String, val source: String, val time: Long, val sourceUrl: String = "")
 
     fun rss(query: String, max: Int = 6): List<Raw> = runCatching {
         val url = "https://news.google.com/rss/search?q=${Http.enc(query)}+when:7d&hl=en-US&gl=US&ceid=US:en"
@@ -125,13 +141,14 @@ object News {
         val out = mutableListOf<Raw>()
         var inItem = false
         var tag = ""
-        var title = ""; var link = ""; var src = ""; var date = ""
+        var title = ""; var link = ""; var src = ""; var date = ""; var srcUrl = ""
         var ev = parser.eventType
         while (ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT && out.size < max) {
             when (ev) {
                 org.xmlpull.v1.XmlPullParser.START_TAG -> {
                     tag = parser.name
-                    if (tag == "item") { inItem = true; title = ""; link = ""; src = ""; date = "" }
+                    if (tag == "item") { inItem = true; title = ""; link = ""; src = ""; date = ""; srcUrl = "" }
+                    if (tag == "source" && inItem) srcUrl = parser.getAttributeValue(null, "url") ?: ""
                 }
                 org.xmlpull.v1.XmlPullParser.TEXT -> if (inItem) when (tag) {
                     "title" -> title += parser.text
@@ -147,7 +164,7 @@ object News {
                         }.getOrDefault(System.currentTimeMillis())
                         // Google добавляет « - Источник» в конец заголовка
                         val clean = title.trim().removeSuffix(" - " + src.trim())
-                        if (clean.isNotBlank()) out += Raw(clean, link.trim(), src.trim(), t)
+                        if (clean.isNotBlank()) out += Raw(clean, link.trim(), src.trim(), t, srcUrl.trim())
                     }
                     tag = ""
                 }

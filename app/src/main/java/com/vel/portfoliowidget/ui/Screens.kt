@@ -108,10 +108,11 @@ private val Orange = Color(0xFFF0954A)
 private val Gray = Color(0xFF9AA0A6)
 
 @Composable
-fun AppTheme(content: @Composable () -> Unit) {
+fun AppTheme(pro: Boolean = false, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val dark = isSystemInDarkTheme()
     val scheme = when {
+        pro -> Pro.scheme
         Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         dark -> darkColorScheme()
         else -> lightColorScheme(primary = Color(0xFF3A5FAD))
@@ -121,11 +122,12 @@ fun AppTheme(content: @Composable () -> Unit) {
 
 @Composable
 fun AppRoot(openSymbol: String?, onSymbolShown: () -> Unit, actions: Actions) {
-    AppTheme {
-        val ctx = LocalContext.current
-        val data by Store.flow(ctx).collectAsState()
+    val ctx = LocalContext.current
+    val data by Store.flow(ctx).collectAsState()
+    AppTheme(pro = data.settings.proTheme) {
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var detail by rememberSaveable { mutableStateOf<String?>(null) }
+        var adding by remember { mutableStateOf(false) }
         LaunchedEffect(openSymbol) {
             if (openSymbol != null) {
                 if (data.stocks.any { it.symbol == openSymbol }) { tab = 0; detail = openSymbol }
@@ -155,7 +157,8 @@ fun AppRoot(openSymbol: String?, onSymbolShown: () -> Unit, actions: Actions) {
             ) { pad ->
                 Box(Modifier.padding(pad).fillMaxSize()) {
                     when (tab) {
-                        0 -> StocksScreen(data, actions) { detail = it }
+                        0 -> if (data.settings.proTheme) ProStocksScreen(data, actions, { detail = it }, { adding = true })
+                             else StocksScreen(data, actions) { detail = it }
                         1 -> PricesScreen(data) { detail = it }
                         2 -> NewsScreen(data)
                         3 -> OptionsScreen(data)
@@ -165,6 +168,7 @@ fun AppRoot(openSymbol: String?, onSymbolShown: () -> Unit, actions: Actions) {
                 }
             }
         }
+        if (adding) AddStockDialog(onClose = { adding = false })
         detail?.let { sym ->
             data.stocks.firstOrNull { it.symbol == sym }?.let { s ->
                 StockDialog(data, s, onClose = { detail = null })
@@ -289,6 +293,8 @@ fun StockDialog(data: AppData, s: Stock, onClose: () -> Unit) {
     var buy by remember(s.symbol) { mutableStateOf(s.buyLevel?.toString() ?: "") }
     var strong by remember(s.symbol) { mutableStateOf(s.strongLevel?.toString() ?: "") }
     var name by remember(s.symbol) { mutableStateOf(s.name) }
+    var shares by remember(s.symbol) { mutableStateOf(s.shares?.let { trimNum(it) } ?: "") }
+    var avgCost by remember(s.symbol) { mutableStateOf(s.avgCost?.let { trimNum(it) } ?: "") }
     var earn by remember(s.symbol) { mutableStateOf(s.earningsDate ?: "") }
     var inWidget by remember(s.symbol) { mutableStateOf(s.showInWidget) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -354,6 +360,9 @@ fun StockDialog(data: AppData, s: Stock, onClose: () -> Unit) {
                     if (s.earningsAuto) "Дата отчёта обновляется автоматически раз в день" else "Дата отчёта задана вручную",
                     fontSize = 11.sp, color = Gray,
                 )
+                Text("Моя позиция", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+                NumberField("Сколько штук", shares) { shares = it }
+                NumberField("Средняя цена покупки", avgCost) { avgCost = it }
                 SwitchRow("Показывать в виджете", inWidget) { inWidget = it }
 
                 Spacer(Modifier.height(10.dp))
@@ -369,6 +378,7 @@ fun StockDialog(data: AppData, s: Stock, onClose: () -> Unit) {
                                     name = name, mode = mode,
                                     fairValue = Fmt.num(fv), buyLevel = Fmt.num(buy), strongLevel = Fmt.num(strong),
                                     showInWidget = inWidget,
+                                    shares = Fmt.num(shares), avgCost = Fmt.num(avgCost),
                                     earningsDate = if (earnValid) earn.trim().ifBlank { null } else it.earningsDate,
                                     earningsAuto = if (earnValid && earn.trim() != (it.earningsDate ?: "")) earn.isBlank() else it.earningsAuto,
                                 )
@@ -614,6 +624,9 @@ fun SettingsScreen(data: AppData, actions: Actions) {
             v.toIntOrNull()?.let { n -> set { it.copy(earningsDaysBefore = n.coerceIn(0, 14)) } }
         }
 
+        Section("Оформление")
+        SwitchRow("Тёмная «биржевая» тема", st.proTheme) { v -> set { it.copy(proTheme = v) } }
+
         Section("Котировки в реальном времени")
         SwitchRow("Обновлять каждые ${st.liveIntervalSec} с", st.liveMode) { v ->
             set { it.copy(liveMode = v) }
@@ -786,7 +799,11 @@ fun PricesScreen(data: AppData, onOpen: (String) -> Unit) {
                     .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(Fmt.ticker(s.symbol), Modifier.weight(1.1f), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Row(Modifier.weight(1.1f), verticalAlignment = Alignment.CenterVertically) {
+                    Logo(s, Fmt.ticker(s.symbol), 22)
+                    Spacer(Modifier.width(4.dp))
+                    Text(Fmt.ticker(s.symbol), fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                }
                 Column(Modifier.weight(1.3f)) {
                     Text(s.analystTarget?.let { Fmt.money(it, cur) } ?: "—", fontSize = 13.sp)
                     if (s.analystTarget != null && q != null) {
@@ -838,8 +855,20 @@ fun NewsScreen(data: AppData) {
                 Modifier.fillMaxWidth().padding(vertical = 2.dp).background(surface, RoundedCornerShape(10.dp)).padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(Fmt.ticker(s.symbol), fontWeight = FontWeight.Bold, modifier = Modifier.width(64.dp))
-                Text(s.name, Modifier.weight(1f), fontSize = 13.sp, color = Gray, maxLines = 1)
+                Logo(s, Fmt.ticker(s.symbol), 34)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(Fmt.ticker(s.symbol), fontWeight = FontWeight.Bold)
+                    if (s.epsActual != null && s.epsEstimate != null) {
+                        val beat = s.epsActual >= s.epsEstimate
+                        Text(
+                            (if (beat) "🟢 " else "🔴 ") + "прошлый отчёт${s.epsQuarter?.let { " $it" } ?: ""}: EPS " +
+                                String.format(Locale.US, "%.2f против %.2f", s.epsActual, s.epsEstimate) +
+                                (s.epsSurprise?.let { String.format(Locale.US, " (%+.1f%%)", it) } ?: ""),
+                            fontSize = 11.sp, color = if (beat) Green else Color(0xFFE5484D), maxLines = 2,
+                        )
+                    } else Text(s.name, fontSize = 12.sp, color = Gray, maxLines = 1)
+                }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(LocalDate.parse(date).let { String.format(Locale.US, "%02d.%02d.%d", it.dayOfMonth, it.monthValue, it.year) }, fontSize = 13.sp)
                     Text(
@@ -864,11 +893,22 @@ fun NewsScreen(data: AppData) {
                     .clickable { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(n.link))) } }
                     .padding(10.dp),
             ) {
-                Box(Modifier.padding(top = 5.dp).size(10.dp).background(when (n.rating) { 2 -> Green; 0 -> Color(0xFFE5484D); else -> Color(0xFFF5C542) }, CircleShape))
+                Box {
+                    Logo(data.stocks.firstOrNull { Fmt.ticker(it.symbol) == n.topic }, n.topic, 38)
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).size(12.dp)
+                            .background(when (n.rating) { 2 -> Green; 0 -> Color(0xFFE5484D); else -> Color(0xFFF5C542) }, CircleShape)
+                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                    )
+                }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(n.title, fontSize = 14.sp)
-                    Text("${n.topic} · ${n.source} · ${fmt.format(Date(n.time))}", fontSize = 11.sp, color = Gray)
+                    Text(n.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(3.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (n.sourceUrl.isNotBlank()) { SourceIcon(n.sourceUrl, 14); Spacer(Modifier.width(5.dp)) }
+                        Text("${n.topic} · ${n.source} · ${fmt.format(Date(n.time))}", fontSize = 11.sp, color = Gray)
+                    }
                 }
             }
         }

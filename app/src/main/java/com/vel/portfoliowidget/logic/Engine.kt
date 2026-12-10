@@ -60,7 +60,7 @@ object Engine {
     /** Только котировки, параллельно — для режима реального времени. */
     suspend fun fetchQuotes(ctx: Context) = coroutineScope {
         val d = Store.get(ctx)
-        val symbols = (d.stocks.map { it.symbol } + d.options.map { it.symbol }).distinct()
+        val symbols = (d.stocks.map { it.symbol } + d.options.map { it.symbol } + Defaults.pulse.map { it.first }).distinct()
         val got = symbols.map { s -> async(Dispatchers.IO) { s to Market.quote(s) } }.awaitAll()
             .mapNotNull { (s, q) -> q?.let { s to it } }.toMap()
         Store.update(ctx) { cur -> cur.copy(quotes = cur.quotes + got, lastUpdate = System.currentTimeMillis()) }
@@ -84,6 +84,13 @@ object Engine {
         if (d.lastAnalystFetchDay != today) {
             analysts = Market.analysts(usStocks.map { it.symbol }).takeIf { it.isNotEmpty() }
         }
+        // Мини-графики: раз в час.
+        var sparks: Map<String, List<Double>>? = null
+        if (System.currentTimeMillis() - d.lastSparkFetch > 60 * 60 * 1000L) {
+            sparks = coroutineScope {
+                d.stocks.map { s -> async(Dispatchers.IO) { s.symbol to Market.spark(s.symbol) } }.awaitAll()
+            }.filter { it.second.size > 2 }.toMap().takeIf { it.isNotEmpty() }
+        }
         // Новости: раз в час.
         var news: List<NewsItem>? = null
         if (System.currentTimeMillis() - d.lastNewsFetch > 60 * 60 * 1000L) {
@@ -95,12 +102,19 @@ object Engine {
                 lastEarningsFetchDay = if (earnings != null) today else cur.lastEarningsFetchDay,
                 lastAnalystFetchDay = if (analysts != null) today else cur.lastAnalystFetchDay,
                 news = news ?: cur.news,
+                sparks = sparks ?: cur.sparks,
+                lastSparkFetch = if (sparks != null) System.currentTimeMillis() else cur.lastSparkFetch,
                 lastNewsFetch = if (news != null) System.currentTimeMillis() else cur.lastNewsFetch,
                 stocks = cur.stocks.map { s ->
                     var x = s
                     val date = earnings?.get(s.symbol)
                     if (s.earningsAuto && date != null) x = x.copy(earningsDate = date)
-                    analysts?.get(s.symbol)?.let { a -> x = x.copy(analystTarget = a.target, analystCount = a.count, analystRec = a.rec) }
+                    analysts?.get(s.symbol)?.let { a ->
+                        x = x.copy(
+                            analystTarget = a.target, analystCount = a.count, analystRec = a.rec,
+                            epsActual = a.epsActual, epsEstimate = a.epsEstimate, epsSurprise = a.epsSurprise, epsQuarter = a.epsQuarter,
+                        )
+                    }
                     x
                 },
             )
@@ -115,7 +129,7 @@ object Engine {
         val unique = raw.distinctBy { it.second.title }.sortedByDescending { it.second.time }.take(60)
         val ru = unique.chunked(15).flatMap { chunk -> News.translate(chunk.map { it.second.title }) }
         return unique.mapIndexed { i, (topic, r) ->
-            NewsItem(ru.getOrElse(i) { r.title }, r.title, r.link, r.source, r.time, topic, News.rate(r.title))
+            NewsItem(ru.getOrElse(i) { r.title }, r.title, r.link, r.source, r.time, topic, News.rate(r.title), r.sourceUrl)
         }
     }
 
