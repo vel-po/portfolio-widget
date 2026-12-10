@@ -294,6 +294,7 @@ fun StockDialog(data: AppData, s: Stock, onClose: () -> Unit) {
     var strong by remember(s.symbol) { mutableStateOf(s.strongLevel?.toString() ?: "") }
     var name by remember(s.symbol) { mutableStateOf(s.name) }
     var shares by remember(s.symbol) { mutableStateOf(s.shares?.let { trimNum(it) } ?: "") }
+    var sector by remember(s.symbol) { mutableStateOf(s.sector ?: "") }
     var avgCost by remember(s.symbol) { mutableStateOf(s.avgCost?.let { trimNum(it) } ?: "") }
     var earn by remember(s.symbol) { mutableStateOf(s.earningsDate ?: "") }
     var inWidget by remember(s.symbol) { mutableStateOf(s.showInWidget) }
@@ -363,6 +364,7 @@ fun StockDialog(data: AppData, s: Stock, onClose: () -> Unit) {
                 Text("Моя позиция", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
                 NumberField("Сколько штук", shares) { shares = it }
                 NumberField("Средняя цена покупки", avgCost) { avgCost = it }
+                OutlinedTextField(sector, { sector = it }, label = { Text("Сектор (для диаграммы)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 SwitchRow("Показывать в виджете", inWidget) { inWidget = it }
 
                 Spacer(Modifier.height(10.dp))
@@ -378,7 +380,7 @@ fun StockDialog(data: AppData, s: Stock, onClose: () -> Unit) {
                                     name = name, mode = mode,
                                     fairValue = Fmt.num(fv), buyLevel = Fmt.num(buy), strongLevel = Fmt.num(strong),
                                     showInWidget = inWidget,
-                                    shares = Fmt.num(shares), avgCost = Fmt.num(avgCost),
+                                    shares = Fmt.num(shares), avgCost = Fmt.num(avgCost), sector = sector.trim().ifBlank { null },
                                     earningsDate = if (earnValid) earn.trim().ifBlank { null } else it.earningsDate,
                                     earningsAuto = if (earnValid && earn.trim() != (it.earningsDate ?: "")) earn.isBlank() else it.earningsAuto,
                                 )
@@ -623,6 +625,14 @@ fun SettingsScreen(data: AppData, actions: Actions) {
         NumberField("Напомнить об отчёте за, дней", st.earningsDaysBefore.toString()) { v ->
             v.toIntOrNull()?.let { n -> set { it.copy(earningsDaysBefore = n.coerceIn(0, 14)) } }
         }
+
+        Section("Мой портфель")
+        Text("Данные портфеля ваши: приложение не синхронизируется с IBKR и ничего не перезаписывает. Меняйте сами.", fontSize = 12.sp, color = Gray)
+        var posOpen by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { posOpen = true }, modifier = Modifier.fillMaxWidth()) { Text("✎ Позиции: количество, цена покупки, тикеры") }
+        if (posOpen) PositionsDialog(data) { posOpen = false }
+        NumberField("Наличные на счёте, €", trimNum(st.cashEur)) { v -> Fmt.num(v)?.let { n -> set { it.copy(cashEur = n) } } }
+        SwitchRow("Скрыть суммы (показывать только состав)", st.hideAmounts) { v -> set { it.copy(hideAmounts = v) } }
 
         Section("Оформление")
         SwitchRow("Тёмная «биржевая» тема", st.proTheme) { v -> set { it.copy(proTheme = v) } }
