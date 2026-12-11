@@ -30,7 +30,14 @@ data class Stock(
     val epsEstimate: Double? = null,    // прогноз аналитиков
     val epsSurprise: Double? = null,    // сюрприз, %
     val epsQuarter: String? = null,
+    val targetPct: Double? = null,      // целевая доля в портфеле, %
 )
+
+@Serializable
+data class Point(val t: Long, val c: Double)
+
+@Serializable
+data class Div(val t: Long, val amount: Double)
 
 @Serializable
 data class OptionPos(
@@ -78,6 +85,12 @@ data class Settings(
     val proTheme: Boolean = true,           // тёмная «биржевая» тема
     val hideAmounts: Boolean = false,       // скрыть суммы — вместо них состав по секторам
     val cashEur: Double = 17.61,            // наличные на счёте, €
+    val benchmark: String = "^GSPC",        // с чем сравнивать портфель
+    // Моя доходность из IBKR (TWR, в евро). Вписывается вручную — синхронизации нет.
+    val myRet1m: Double? = -6.58,
+    val myRetYtd: Double? = 15.90,
+    val myRet1y: Double? = 13.71,
+    val myRetAsOf: String = "11.12.2026",
 )
 
 @Serializable
@@ -145,6 +158,9 @@ data class AppData(
     val summaryTime: Long = 0,
     val sparks: Map<String, List<Double>> = emptyMap(),   // мини-графики за неделю
     val lastSparkFetch: Long = 0,
+    val history: Map<String, List<Point>> = emptyMap(),   // дневные цены за год — для сравнения с S&P 500
+    val dividends: Map<String, List<Div>> = emptyMap(),   // выплаты за год на одну бумагу
+    val lastHistoryDay: String? = null,
 )
 
 object Defaults {

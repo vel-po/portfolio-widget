@@ -84,6 +84,14 @@ object Engine {
         if (d.lastAnalystFetchDay != today) {
             analysts = Market.analysts(usStocks.map { it.symbol }).takeIf { it.isNotEmpty() }
         }
+        // Цены за год и дивиденды: раз в день (для сравнения с рынком и дивидендов).
+        var hist: Map<String, Pair<List<com.vel.portfoliowidget.data.Point>, List<com.vel.portfoliowidget.data.Div>>>? = null
+        if (d.lastHistoryDay != today) {
+            val syms = (d.stocks.filter { (it.shares ?: 0.0) > 0 }.map { it.symbol } + listOf(d.settings.benchmark, "^GSPC", "^IXIC", "EURUSD=X")).distinct()
+            hist = coroutineScope {
+                syms.map { s -> async(Dispatchers.IO) { s to Market.yearHistory(s) } }.awaitAll()
+            }.mapNotNull { (s, h) -> h?.let { s to it } }.toMap().takeIf { it.isNotEmpty() }
+        }
         // Мини-графики: раз в час.
         var sparks: Map<String, List<Double>>? = null
         if (System.currentTimeMillis() - d.lastSparkFetch > 60 * 60 * 1000L) {
@@ -103,6 +111,9 @@ object Engine {
                 lastAnalystFetchDay = if (analysts != null) today else cur.lastAnalystFetchDay,
                 news = news ?: cur.news,
                 sparks = sparks ?: cur.sparks,
+                history = hist?.mapValues { it.value.first } ?: cur.history,
+                dividends = hist?.mapValues { it.value.second } ?: cur.dividends,
+                lastHistoryDay = if (hist != null) today else cur.lastHistoryDay,
                 lastSparkFetch = if (sparks != null) System.currentTimeMillis() else cur.lastSparkFetch,
                 lastNewsFetch = if (news != null) System.currentTimeMillis() else cur.lastNewsFetch,
                 stocks = cur.stocks.map { s ->

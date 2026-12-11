@@ -349,9 +349,10 @@ fun PositionsDialog(data: AppData, onClose: () -> Unit) {
     }
     val symbols = remember { androidx.compose.runtime.mutableStateListOf<String>().apply { data.stocks.forEach { add(it.symbol) } } }
     var cash by remember { mutableStateOf(trimNum(data.settings.cashEur)) }
+    val targets = remember { androidx.compose.runtime.mutableStateListOf<String>().apply { data.stocks.forEach { add(it.targetPct?.let(::trimNum) ?: "") } } }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Мои позиции") },
+        title = { Text("Мои позиции и цели") },
         text = {
             LazyColumn(Modifier.height(460.dp)) {
                 item {
@@ -384,6 +385,10 @@ fun PositionsDialog(data: AppData, onClose: () -> Unit) {
                                 avg, { rows[i] = Triple(orig, sh, it) }, label = { Text("Ср. цена") }, singleLine = true, modifier = Modifier.weight(1f),
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
                             )
+                            androidx.compose.material3.OutlinedTextField(
+                                targets[i], { targets[i] = it }, label = { Text("Цель %") }, singleLine = true, modifier = Modifier.weight(0.8f),
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                            )
                         }
                         if (q == null || orig.contains('.')) {
                             androidx.compose.material3.OutlinedTextField(
@@ -409,6 +414,7 @@ fun PositionsDialog(data: AppData, onClose: () -> Unit) {
                                     symbol = newSym,
                                     shares = sh.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 },
                                     avgCost = avg.trim().replace(',', '.').toDoubleOrNull(),
+                                    targetPct = targets[i].trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 },
                                 )
                             }
                         },
@@ -501,6 +507,10 @@ fun ProStocksScreen(data: AppData, actions: Actions, onOpen: (String) -> Unit, o
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item { PulseBar(data) }
         item { PortfolioCard(data) }
+        item { BenchmarkCard(data) }
+        item { TargetsCard(data) }
+        item { CurrencyCard(data) }
+        item { DividendsCard(data) }
         item {
             Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -517,6 +527,220 @@ fun ProStocksScreen(data: AppData, actions: Actions, onOpen: (String) -> Unit, o
         items(sorted, key = { it.first.symbol }) { (s, v) -> ProStockRow(data, s, v, onOpen) }
         item {
             OutlinedButton(onClick = onAdd, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) { Text("+ Добавить бумагу") }
+        }
+    }
+}
+
+// ================= Сравнение с рынком, дивиденды, валюты, целевые доли =================
+
+@Composable
+private fun ProCard(title: String, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
+            .border(1.dp, Pro.Line, RoundedCornerShape(20.dp))
+            .padding(16.dp),
+    ) {
+        Text(title, fontSize = 13.sp, color = Pro.Sub)
+        Spacer(Modifier.height(6.dp))
+        content()
+    }
+}
+
+/** Цена на дату: последняя известная не позже t. */
+private fun priceAt(points: List<com.vel.portfoliowidget.data.Point>, t: Long): Double? {
+    var lo = 0; var hi = points.size - 1; var ans: Double? = null
+    while (lo <= hi) {
+        val mid = (lo + hi) / 2
+        if (points[mid].t <= t) { ans = points[mid].c; lo = mid + 1 } else hi = mid - 1
+    }
+    return ans ?: points.firstOrNull()?.c
+}
+
+/** Доходность индекса за период из дневной истории. */
+private fun indexReturn(h: List<com.vel.portfoliowidget.data.Point>?, period: String): Double? {
+    if (h == null || h.size < 5) return null
+    val last = h.last()
+    val now = java.time.LocalDate.now()
+    val start = when (period) {
+        "1m" -> now.minusMonths(1)
+        "ytd" -> java.time.LocalDate.of(now.year, 1, 1).minusDays(1)
+        else -> now.minusYears(1)
+    }.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val base = priceAt(h, start) ?: return null
+    return (last.c / base - 1) * 100
+}
+
+/** Бенчмарк: моя доходность из IBKR против S&P 500, Nasdaq и среднего частного инвестора. */
+@Composable
+fun BenchmarkCard(data: AppData) {
+    val st = data.settings
+    var period by remember { mutableStateOf("1y") }
+    val mine = when (period) { "1m" -> st.myRet1m; "ytd" -> st.myRetYtd; else -> st.myRet1y }
+    val spx = indexReturn(data.history["^GSPC"], period)
+    val ndx = indexReturn(data.history["^IXIC"], period)
+    // DALBAR QAIB 2026: в 2025 году средний частный инвестор в акциях получил +17,16% при S&P 500 +17,88%.
+    val rows = listOfNotNull(
+        Triple("Мой портфель", mine, Pro.Accent),
+        Triple("S&P 500", spx, Color(0xFF94A3B8)),
+        Triple("Nasdaq", ndx, Color(0xFFA855F7)),
+        if (period == "1y") Triple("Средний инвестор*", 17.16, Color(0xFFF59E0B)) else null,
+    )
+    val maxAbs = rows.mapNotNull { it.second }.maxOfOrNull { abs(it) }?.coerceAtLeast(1.0) ?: 1.0
+    ProCard("Моя доходность против рынка") {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("1m" to "1 месяц", "ytd" to "С начала года", "1y" to "1 год").forEach { (k, label) ->
+                TextButton(onClick = { period = k }) { Text(label, fontSize = 12.sp, color = if (period == k) Pro.Accent else Pro.Sub) }
+            }
+        }
+        rows.forEach { (name, v, c) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, fontSize = 13.sp, modifier = Modifier.width(118.dp), maxLines = 1,
+                    fontWeight = if (name == "Мой портфель") FontWeight.Bold else FontWeight.Normal)
+                Box(Modifier.weight(1f).height(14.dp)) {
+                    if (v != null) {
+                        val frac = (abs(v) / maxAbs).toFloat().coerceIn(0.02f, 1f)
+                        Box(Modifier.fillMaxWidth(frac).fillMaxSize().background(if (v >= 0) c else Pro.Down, RoundedCornerShape(4.dp)))
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(v?.let { String.format(Locale.US, "%+.1f%%", it) } ?: "…", fontFamily = Pro.Mono, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    color = when { v == null -> Pro.Sub; v >= 0 -> Pro.Up; else -> Pro.Down }, modifier = Modifier.width(62.dp))
+            }
+        }
+        if (mine != null && spx != null) {
+            val diff = mine - spx
+            Text(
+                (if (diff >= 0) "Вы обгоняете S&P 500 на " else "Вы отстаёте от S&P 500 на ") + String.format(Locale.US, "%.1f п.п.", abs(diff)),
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (diff >= 0) Pro.Up else Pro.Down,
+            )
+        }
+        Text(
+            "Ваша доходность — TWR из IBKR в евро на ${st.myRetAsOf}, вписывается в ⚙ → «Мой портфель». Индексы — в долларах. " +
+                "*Средний частный инвестор в фонды акций — DALBAR, 2025 год: +17,16% при S&P 500 +17,88%.",
+            fontSize = 10.sp, color = Pro.Sub,
+        )
+    }
+}
+
+/** Дивиденды: сколько примерно придёт за год и когда следующие выплаты. */
+@Composable
+fun DividendsCard(data: AppData) {
+    val eurusd = data.quotes["EURUSD=X"]?.price
+    val yearAgo = System.currentTimeMillis() - 365L * 24 * 3600 * 1000
+    val rows = data.stocks.filter { (it.shares ?: 0.0) > 0 }.mapNotNull { s ->
+        val divs = data.dividends[s.symbol]?.filter { it.t >= yearAgo } ?: return@mapNotNull null
+        if (divs.isEmpty()) return@mapNotNull null
+        val perShare = divs.sumOf { it.amount }
+        val cur = currencyOf(s, data.quotes[s.symbol])
+        val annual = toEur(perShare * s.shares!!, cur, eurusd)
+        val gaps = divs.zipWithNext { a, b -> b.t - a.t }
+        val gap = if (gaps.isNotEmpty()) gaps.sorted()[gaps.size / 2] else 91L * 24 * 3600 * 1000
+        var next = divs.last().t + gap
+        while (next < System.currentTimeMillis()) next += gap
+        Triple(s, annual, next)
+    }.sortedBy { it.third }
+    if (rows.isEmpty()) return
+    val total = rows.sumOf { it.second }
+    val value = calcPortfolio(data, true).value
+    val hide = data.settings.hideAmounts
+    ProCard("Дивиденды за год (оценка по прошлым 12 месяцам)") {
+        Text(
+            (if (hide) "" else "≈ " + Fmt.money(total, "EUR") + " в год · ") + String.format(Locale.US, "доходность %.2f%%", total / value * 100),
+            fontFamily = Pro.Mono, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        val fmt = SimpleDateFormat("dd.MM", Locale.US)
+        rows.forEach { (s, annual, next) ->
+            Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Logo(s, Fmt.ticker(s.symbol), 24)
+                Spacer(Modifier.width(8.dp))
+                Text(Fmt.ticker(s.symbol), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("след. ~" + fmt.format(Date(next)), fontSize = 12.sp, color = Pro.Sub)
+                if (!hide) {
+                    Spacer(Modifier.width(10.dp))
+                    Text(Fmt.money(annual, "EUR"), fontFamily = Pro.Mono, fontSize = 12.sp)
+                }
+            }
+        }
+        Text("Даты следующих выплат — примерные, по прошлому графику. Накопительные ETF (например VUAA) дивиденды не платят.", fontSize = 10.sp, color = Pro.Sub)
+    }
+}
+
+/** Валютный разрез: доллары против евро и влияние курса. */
+@Composable
+fun CurrencyCard(data: AppData) {
+    val eurusd = data.quotes["EURUSD=X"]?.price
+    var usd = 0.0; var eur = data.settings.cashEur
+    data.stocks.filter { (it.shares ?: 0.0) > 0 }.forEach { s ->
+        val q = data.quotes[s.symbol]
+        val price = q?.price ?: s.avgCost ?: return@forEach
+        val cur = currencyOf(s, q)
+        val v = toEur(s.shares!! * price, cur, eurusd)
+        if (cur == "EUR") eur += v else usd += v
+    }
+    val total = usd + eur
+    if (total <= 0) return
+    val hide = data.settings.hideAmounts
+    ProCard("Валюты портфеля") {
+        Row(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp))) {
+            Box(Modifier.weight((usd / total).toFloat().coerceAtLeast(0.01f)).fillMaxSize().background(Color(0xFF22C55E)))
+            Box(Modifier.weight((eur / total).toFloat().coerceAtLeast(0.01f)).fillMaxSize().background(Color(0xFF3B82F6)))
+        }
+        Spacer(Modifier.height(6.dp))
+        Row {
+            Text(String.format(Locale.US, "🇺🇸 Доллар %.0f%%", usd / total * 100), color = Color(0xFF22C55E), fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text(String.format(Locale.US, "🇪🇺 Евро %.0f%%", eur / total * 100), color = Color(0xFF3B82F6), fontSize = 13.sp)
+        }
+        Text(
+            "Если доллар подешевеет к евро на 5%, портфель в евро потеряет примерно " +
+                (if (hide) String.format(Locale.US, "%.1f%%", usd / total * 5) else Fmt.money(usd * 0.05, "EUR")) +
+                eurusd?.let { String.format(Locale.US, " · курс EUR/USD %.4f", it) }.orEmpty(),
+            fontSize = 11.sp, color = Pro.Sub,
+        )
+    }
+}
+
+/** Целевые доли: сколько докупить, чтобы выйти на цель. */
+@Composable
+fun TargetsCard(data: AppData) {
+    val withTarget = data.stocks.filter { (it.targetPct ?: 0.0) > 0 }
+    if (withTarget.isEmpty()) return
+    val eurusd = data.quotes["EURUSD=X"]?.price
+    val total = calcPortfolio(data, true).value
+    if (total <= 0) return
+    val hide = data.settings.hideAmounts
+    val sumTargets = withTarget.sumOf { it.targetPct!! }
+    ProCard("Целевые доли") {
+        withTarget.sortedByDescending { s ->
+            val q = data.quotes[s.symbol]
+            val v = (s.shares ?: 0.0) * (q?.price ?: s.avgCost ?: 0.0)
+            s.targetPct!! - toEur(v, currencyOf(s, q), eurusd) / total * 100
+        }.forEach { s ->
+            val q = data.quotes[s.symbol]
+            val v = toEur((s.shares ?: 0.0) * (q?.price ?: s.avgCost ?: 0.0), currencyOf(s, q), eurusd)
+            val now = v / total * 100
+            val target = s.targetPct!!
+            val need = target / 100 * total - v
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Logo(s, Fmt.ticker(s.symbol), 24)
+                    Spacer(Modifier.width(8.dp))
+                    Text(Fmt.ticker(s.symbol), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(String.format(Locale.US, "%.1f%% → %.0f%%", now, target), fontFamily = Pro.Mono, fontSize = 12.sp, color = Pro.Sub)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (need > 0) "докупить " + (if (hide) String.format(Locale.US, "%.1f%%", target - now) else Fmt.money(need, "EUR")) else "✓ выше цели",
+                        fontSize = 12.sp, color = if (need > 0) Pro.Warn else Pro.Up,
+                    )
+                }
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp).height(5.dp).background(Pro.Line, RoundedCornerShape(3.dp))) {
+                    Box(Modifier.fillMaxWidth((now / target).toFloat().coerceIn(0f, 1f)).fillMaxSize().background(if (need > 0) Pro.Accent else Pro.Up, RoundedCornerShape(3.dp)))
+                }
+            }
+        }
+        if (kotlin.math.abs(sumTargets - 100) > 0.5) {
+            Text(String.format(Locale.US, "Сумма целей %.0f%% — остальное без цели.", sumTargets), fontSize = 10.sp, color = Pro.Sub)
         }
     }
 }

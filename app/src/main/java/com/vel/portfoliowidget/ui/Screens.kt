@@ -633,6 +633,20 @@ fun SettingsScreen(data: AppData, actions: Actions) {
         if (posOpen) PositionsDialog(data) { posOpen = false }
         NumberField("Наличные на счёте, €", trimNum(st.cashEur)) { v -> Fmt.num(v)?.let { n -> set { it.copy(cashEur = n) } } }
         SwitchRow("Скрыть суммы (показывать только состав)", st.hideAmounts) { v -> set { it.copy(hideAmounts = v) } }
+        Text("Моя доходность из IBKR (TWR, %): Portfolio → Performance", fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f)) { NumberField("1 месяц", st.myRet1m?.let(::trimNum) ?: "") { v -> set { it.copy(myRet1m = Fmt.num(v)) } } }
+            Box(Modifier.weight(1f)) { NumberField("С нач. года", st.myRetYtd?.let(::trimNum) ?: "") { v -> set { it.copy(myRetYtd = Fmt.num(v)) } } }
+            Box(Modifier.weight(1f)) { NumberField("1 год", st.myRet1y?.let(::trimNum) ?: "") { v -> set { it.copy(myRet1y = Fmt.num(v)) } } }
+        }
+        OutlinedTextField(st.myRetAsOf, { v -> set { it.copy(myRetAsOf = v) } }, label = { Text("По состоянию на") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text("Сравнивать портфель с:", fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("^GSPC" to "S&P 500", "^IXIC" to "Nasdaq", "URTH" to "MSCI World").forEach { (sym, label) ->
+                Choice(label, st.benchmark == sym) { set { it.copy(benchmark = sym) }; Scheduler.refreshNow(ctx) }
+            }
+        }
+        Text("Целевые доли задаются в «✎ Позиции» — поле «Цель %».", fontSize = 12.sp, color = Gray)
 
         Section("Оформление")
         SwitchRow("Тёмная «биржевая» тема", st.proTheme) { v -> set { it.copy(proTheme = v) } }

@@ -83,6 +83,22 @@ object Market {
         val epsActual: Double? = null, val epsEstimate: Double? = null, val epsSurprise: Double? = null, val epsQuarter: String? = null,
     )
 
+    /** Дневные цены за год и дивиденды за год. */
+    fun yearHistory(symbol: String): Pair<List<com.vel.portfoliowidget.data.Point>, List<com.vel.portfoliowidget.data.Div>>? = runCatching {
+        val url = "https://query1.finance.yahoo.com/v8/finance/chart/${Http.enc(symbol)}?range=1y&interval=1d&events=div"
+        val r = JSONObject(Http.get(url)).getJSONObject("chart").getJSONArray("result").getJSONObject(0)
+        val ts = r.getJSONArray("timestamp")
+        val closes = r.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0).getJSONArray("close")
+        val pts = (0 until ts.length()).mapNotNull { i ->
+            if (closes.isNull(i)) null else com.vel.portfoliowidget.data.Point(ts.getLong(i) * 1000, closes.getDouble(i))
+        }
+        val divs = mutableListOf<com.vel.portfoliowidget.data.Div>()
+        r.optJSONObject("events")?.optJSONObject("dividends")?.let { d ->
+            d.keys().forEach { k -> val o = d.getJSONObject(k); divs += com.vel.portfoliowidget.data.Div(o.getLong("date") * 1000, o.getDouble("amount")) }
+        }
+        pts to divs.sortedBy { it.t }
+    }.getOrNull()
+
     /** Почасовые цены за 5 дней — для мини-графика. */
     fun spark(symbol: String): List<Double> = runCatching {
         val url = "https://query1.finance.yahoo.com/v8/finance/chart/${Http.enc(symbol)}?range=5d&interval=1h"
