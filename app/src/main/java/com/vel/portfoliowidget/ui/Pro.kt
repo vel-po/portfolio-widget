@@ -508,6 +508,7 @@ fun ProStocksScreen(data: AppData, actions: Actions, onOpen: (String) -> Unit, o
         item { PulseBar(data) }
         item { PortfolioCard(data) }
         item { BenchmarkCard(data) }
+        item { DrawdownCard(data) }
         item { TargetsCard(data) }
         item { CurrencyCard(data) }
         item { DividendsCard(data) }
@@ -618,6 +619,58 @@ fun BenchmarkCard(data: AppData) {
         Text(
             "Ваша доходность — TWR из IBKR в евро на ${st.myRetAsOf}, вписывается в ⚙ → «Мой портфель». Индексы — в долларах. " +
                 "*Средний частный инвестор в фонды акций — DALBAR, 2025 год: +17,16% при S&P 500 +17,88%.",
+            fontSize = 10.sp, color = Pro.Sub,
+        )
+    }
+}
+
+/** Просадка индекса за год: (сейчас от максимума, худшее падение). */
+private fun drawdown(h: List<com.vel.portfoliowidget.data.Point>?): Pair<Double, Double>? {
+    if (h == null || h.size < 20) return null
+    var peak = h.first().c
+    var worst = 0.0
+    h.forEach { p ->
+        if (p.c > peak) peak = p.c
+        worst = minOf(worst, (p.c / peak - 1) * 100)
+    }
+    return (h.last().c / peak - 1) * 100 to worst
+}
+
+/** Просадка: насколько портфель ниже своего максимума и худшее падение за год — против индексов. */
+@Composable
+fun DrawdownCard(data: AppData) {
+    val st = data.settings
+    val spx = drawdown(data.history["^GSPC"])
+    val ndx = drawdown(data.history["^IXIC"])
+    val rows = listOf(
+        Triple("Мой портфель", st.myDdNow, st.myDdMax),
+        Triple("S&P 500", spx?.first, spx?.second),
+        Triple("Nasdaq", ndx?.first, ndx?.second),
+    )
+    val worst = rows.mapNotNull { it.third }.minOrNull()?.let { abs(it) }?.coerceAtLeast(1.0) ?: 1.0
+    ProCard("Просадка за год") {
+        Row(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.width(118.dp))
+            Text("сейчас от пика", fontSize = 10.sp, color = Pro.Sub, modifier = Modifier.weight(1f))
+            Text("худшая", fontSize = 10.sp, color = Pro.Sub, modifier = Modifier.width(62.dp))
+        }
+        rows.forEach { (name, now, max) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, fontSize = 13.sp, modifier = Modifier.width(118.dp), maxLines = 1,
+                    fontWeight = if (name == "Мой портфель") FontWeight.Bold else FontWeight.Normal)
+                Box(Modifier.weight(1f).height(14.dp)) {
+                    // светлая полоса — худшая просадка, тёмная — текущая
+                    max?.let { Box(Modifier.fillMaxWidth((abs(it) / worst).toFloat().coerceIn(0.02f, 1f)).fillMaxSize().background(Pro.Down.copy(alpha = 0.3f), RoundedCornerShape(4.dp))) }
+                    now?.let { Box(Modifier.fillMaxWidth((abs(it) / worst).toFloat().coerceIn(0.02f, 1f)).fillMaxSize().background(Pro.Down, RoundedCornerShape(4.dp))) }
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(now?.let { String.format(Locale.US, "%.1f%%", it) } ?: "…", fontFamily = Pro.Mono, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    color = Pro.Down, modifier = Modifier.width(52.dp))
+                Text(max?.let { String.format(Locale.US, "%.1f%%", it) } ?: "…", fontFamily = Pro.Mono, fontSize = 12.sp, color = Pro.Sub, modifier = Modifier.width(52.dp))
+            }
+        }
+        Text(
+            "Тёмная полоса — насколько ниже максимума сейчас, светлая — худшее падение за год. Ваши цифры — по IBKR на ${st.myRetAsOf}, меняются в ⚙ → «Мой портфель».",
             fontSize = 10.sp, color = Pro.Sub,
         )
     }

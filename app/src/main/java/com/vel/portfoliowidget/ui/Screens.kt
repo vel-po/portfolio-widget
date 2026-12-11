@@ -639,6 +639,10 @@ fun SettingsScreen(data: AppData, actions: Actions) {
             Box(Modifier.weight(1f)) { NumberField("С нач. года", st.myRetYtd?.let(::trimNum) ?: "") { v -> set { it.copy(myRetYtd = Fmt.num(v)) } } }
             Box(Modifier.weight(1f)) { NumberField("1 год", st.myRet1y?.let(::trimNum) ?: "") { v -> set { it.copy(myRet1y = Fmt.num(v)) } } }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f)) { NumberField("Просадка сейчас, %", st.myDdNow?.let(::trimNum) ?: "") { v -> set { it.copy(myDdNow = Fmt.num(v)) } } }
+            Box(Modifier.weight(1f)) { NumberField("Худшая за год, %", st.myDdMax?.let(::trimNum) ?: "") { v -> set { it.copy(myDdMax = Fmt.num(v)) } } }
+        }
         OutlinedTextField(st.myRetAsOf, { v -> set { it.copy(myRetAsOf = v) } }, label = { Text("По состоянию на") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Сравнивать портфель с:", fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

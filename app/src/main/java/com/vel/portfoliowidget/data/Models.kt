@@ -91,6 +91,9 @@ data class Settings(
     val myRetYtd: Double? = 15.90,
     val myRet1y: Double? = 13.71,
     val myRetAsOf: String = "11.12.2026",
+    // Просадка по IBKR: от пика 1 года (09.10.2026, +41,0%) до сегодня и худшее падение за год (до 20.11.2026).
+    val myDdNow: Double? = -19.3,
+    val myDdMax: Double? = -22.7,
 )
 
 @Serializable
