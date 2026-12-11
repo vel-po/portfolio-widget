@@ -75,6 +75,7 @@ import com.vel.portfoliowidget.data.Mode
 import com.vel.portfoliowidget.data.OptionPos
 import com.vel.portfoliowidget.data.Stock
 import com.vel.portfoliowidget.data.Store
+import com.vel.portfoliowidget.data.yahooSymbol
 import com.vel.portfoliowidget.logic.Calc
 import com.vel.portfoliowidget.logic.Fmt
 import com.vel.portfoliowidget.logic.Scheduler
@@ -457,7 +458,7 @@ fun OptionsScreen(data: AppData) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Dot(if (lvl == 2) 2 else if (lvl == 1) 1 else 0, false)
                         Spacer(Modifier.width(10.dp))
-                        Text("${Fmt.ticker(o.symbol)} ${o.type} ${trimNum(o.strike)}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text("${Fmt.ticker(o.symbol)} ${o.type} ${trimNum(o.strike)}" + (if (o.covered) " · покрытый" else ""), fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Spacer(Modifier.weight(1f))
                         Text(
                             when {
@@ -477,14 +478,43 @@ fun OptionsScreen(data: AppData) {
                         fontSize = 12.sp, color = Gray,
                     )
                     Text(
-                        if (q == null) "Цена загружается" else "Цена ${Fmt.money(q.price, q.currency)} · " + when (lvl) {
-                            2 -> "дошла до цены сигнала!"
-                            1 -> "в деньгах"
+                        if (q == null) "Цена загружается" else "Цена ${Fmt.money(q.price, q.currency)} · " + when {
+                            o.covered && lvl == 2 -> "у страйка — акции могут забрать!"
+                            o.covered && lvl == 1 -> "подходит к страйку"
+                            o.covered -> "до страйка ещё " + Fmt.pct((o.strike / q.price - 1) * 100, 1)
+                            lvl == 2 -> "дошла до цены сигнала!"
+                            lvl == 1 -> "в деньгах"
                             else -> "вне денег"
                         },
                         fontSize = 13.sp,
-                        color = when (lvl) { 2 -> Green; 1 -> LightGreen; else -> MaterialTheme.colorScheme.onSurface },
+                        color = when {
+                            o.covered && lvl == 2 -> Orange
+                            o.covered -> MaterialTheme.colorScheme.onSurface
+                            lvl == 2 -> Green; lvl == 1 -> LightGreen; else -> MaterialTheme.colorScheme.onSurface
+                        },
                     )
+                    if (o.covered && o.premium != null) {
+                        val shares = o.contracts * 100
+                        val got = o.premium * shares
+                        val oq = o.yahooSymbol()?.let { data.quotes[it] }
+                        Text(
+                            "Премия получена: \$" + String.format(Locale.US, "%.2f", got) +
+                                (oq?.let {
+                                    val pnl = (o.premium - it.price) * shares
+                                    " · опцион сейчас \$" + String.format(Locale.US, "%.2f", it.price) +
+                                        " · " + (if (pnl >= 0) "в плюсе \$" else "в минусе \$") + String.format(Locale.US, "%.2f", kotlin.math.abs(pnl))
+                                } ?: ""),
+                            fontSize = 12.sp, color = Green,
+                        )
+                        data.stocks.firstOrNull { it.symbol == o.symbol }?.avgCost?.let { cost ->
+                            val max = (o.strike - cost) * shares + got
+                            Text(
+                                "Если акции заберут по \$${trimNum(o.strike)}: максимум \$" + String.format(Locale.US, "%.0f", max) +
+                                    " прибыли (рост акций до страйка + премия).",
+                                fontSize = 11.sp, color = Gray,
+                            )
+                        }
+                    }
                     if (o.note.isNotBlank()) Text(o.note, fontSize = 12.sp, color = Gray)
                 }
             }
@@ -510,10 +540,12 @@ fun OptionDialog(o: OptionPos?, onClose: () -> Unit) {
     var price by remember { mutableStateOf(o?.alertPrice?.let(::trimNum) ?: "") }
     var contracts by remember { mutableStateOf((o?.contracts ?: 1).toString()) }
     var note by remember { mutableStateOf(o?.note ?: "") }
+    var covered by remember { mutableStateOf(o?.covered ?: false) }
+    var premium by remember { mutableStateOf(o?.premium?.let(::trimNum) ?: "") }
 
     val k = Fmt.num(strike)
     val p = Fmt.num(pct) ?: 3.0
-    val auto = k?.let { if (type == "PUT") it * (1 - p / 100) else it * (1 + p / 100) }
+    val auto = k?.let { if (covered) it * (1 - p / 100) else if (type == "PUT") it * (1 - p / 100) else it * (1 + p / 100) }
     val dateOk = runCatching { LocalDate.parse(expiry.trim()) }.isSuccess
     val valid = symbol.isNotBlank() && k != null && dateOk
 
@@ -527,6 +559,8 @@ fun OptionDialog(o: OptionPos?, onClose: () -> Unit) {
                     Choice("PUT (пут)", type == "PUT") { type = "PUT" }
                     Choice("CALL (колл)", type == "CALL") { type = "CALL" }
                 }
+                SwitchRow("Покрытый колл (я продал)", covered) { covered = it; if (it) type = "CALL" }
+                if (covered) NumberField("Полученная премия за акцию, $", premium) { premium = it }
                 NumberField("Страйк", strike) { strike = it }
                 OutlinedTextField(expiry, { expiry = it }, label = { Text("Экспирация (ГГГГ-ММ-ДД)") }, singleLine = true, isError = expiry.isNotBlank() && !dateOk)
                 NumberField("Сигнал, % от страйка", pct) { pct = it }
@@ -552,6 +586,7 @@ fun OptionDialog(o: OptionPos?, onClose: () -> Unit) {
                     symbol = symbol, type = type, strike = k!!, expiry = expiry.trim(),
                     alertPct = p, alertPrice = Fmt.num(price),
                     contracts = contracts.toIntOrNull() ?: 1, note = note,
+                    covered = covered, premium = Fmt.num(premium),
                 )
                 Store.edit(ctx) { d ->
                     d.copy(
@@ -644,6 +679,12 @@ fun SettingsScreen(data: AppData, actions: Actions) {
             Box(Modifier.weight(1f)) { NumberField("Худшая за год, %", st.myDdMax?.let(::trimNum) ?: "") { v -> set { it.copy(myDdMax = Fmt.num(v)) } } }
         }
         OutlinedTextField(st.myRetAsOf, { v -> set { it.copy(myRetAsOf = v) } }, label = { Text("По состоянию на") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f)) { NumberField("Всего пополнено, €", trimNum(st.deposits)) { v -> Fmt.num(v)?.let { n -> set { it.copy(deposits = n) } } } }
+            Box(Modifier.weight(1f)) {
+                OutlinedTextField(st.firstDeposit, { v -> set { it.copy(firstDeposit = v) } }, label = { Text("Первое пополнение (ДД.ММ.ГГГГ)") }, singleLine = true)
+            }
+        }
         Text("Сравнивать портфель с:", fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("^GSPC" to "S&P 500", "^IXIC" to "Nasdaq", "URTH" to "MSCI World").forEach { (sym, label) ->

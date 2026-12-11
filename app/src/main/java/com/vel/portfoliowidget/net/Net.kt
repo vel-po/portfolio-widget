@@ -84,8 +84,8 @@ object Market {
     )
 
     /** Дневные цены за год и дивиденды за год. */
-    fun yearHistory(symbol: String): Pair<List<com.vel.portfoliowidget.data.Point>, List<com.vel.portfoliowidget.data.Div>>? = runCatching {
-        val url = "https://query1.finance.yahoo.com/v8/finance/chart/${Http.enc(symbol)}?range=1y&interval=1d&events=div"
+    fun yearHistory(symbol: String, range: String = "1y"): Pair<List<com.vel.portfoliowidget.data.Point>, List<com.vel.portfoliowidget.data.Div>>? = runCatching {
+        val url = "https://query1.finance.yahoo.com/v8/finance/chart/${Http.enc(symbol)}?range=$range&interval=1d&events=div"
         val r = JSONObject(Http.get(url)).getJSONObject("chart").getJSONArray("result").getJSONObject(0)
         val ts = r.getJSONArray("timestamp")
         val closes = r.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0).getJSONArray("close")

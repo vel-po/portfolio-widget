@@ -60,7 +60,8 @@ object Engine {
     /** Только котировки, параллельно — для режима реального времени. */
     suspend fun fetchQuotes(ctx: Context) = coroutineScope {
         val d = Store.get(ctx)
-        val symbols = (d.stocks.map { it.symbol } + d.options.map { it.symbol } + Defaults.pulse.map { it.first }).distinct()
+        val symbols = (d.stocks.map { it.symbol } + d.options.map { it.symbol } + d.options.mapNotNull { it.yahooSymbol() } +
+            Defaults.pulse.map { it.first }).distinct()
         val got = symbols.map { s -> async(Dispatchers.IO) { s to Market.quote(s) } }.awaitAll()
             .mapNotNull { (s, q) -> q?.let { s to it } }.toMap()
         Store.update(ctx) { cur -> cur.copy(quotes = cur.quotes + got, lastUpdate = System.currentTimeMillis()) }
@@ -91,6 +92,10 @@ object Engine {
             hist = coroutineScope {
                 syms.map { s -> async(Dispatchers.IO) { s to Market.yearHistory(s) } }.awaitAll()
             }.mapNotNull { (s, h) -> h?.let { s to it } }.toMap().takeIf { it.isNotEmpty() }
+                ?.let { m ->
+                    // индексы за 10 лет — для сравнения «за всё время»
+                    m + listOf("^GSPC", "^IXIC").mapNotNull { s -> Market.yearHistory(s, "10y")?.let { "all:$s" to (it.first.filterIndexed { i, _ -> i % 5 == 0 || i == it.first.size - 1 } to emptyList()) } }
+                }
         }
         // Мини-графики: раз в час.
         var sparks: Map<String, List<Double>>? = null
@@ -220,7 +225,12 @@ object Engine {
             val left = "до экспирации $days ${Calc.daysWord(days)}"
             fun make(level: Int) = Event(
                 key, level,
-                if (level == 2) "⚠️ $name — пора действовать" else "$name — в деньгах",
+                when {
+                    o.covered && level == 2 -> "⚠️ $name — цена у страйка, акции могут забрать"
+                    o.covered -> "$name — цена подходит к страйку"
+                    level == 2 -> "⚠️ $name — пора действовать"
+                    else -> "$name — в деньгах"
+                },
                 "Цена ${Fmt.money(q.price, q.currency)}, страйк ${trim(o.strike)}, сигнал ${trim(Calc.optionAlertPrice(o))} · $left",
                 o.symbol,
             )

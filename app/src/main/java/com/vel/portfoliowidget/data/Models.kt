@@ -50,7 +50,17 @@ data class OptionPos(
     val alertPrice: Double? = null,     // если задано вручную, перекрывает процент
     val contracts: Int = 1,
     val note: String = "",
+    val covered: Boolean = false,       // проданный покрытый колл: сигнал, когда цена подходит к страйку снизу
+    val premium: Double? = null,        // полученная премия за акцию
 )
+
+/** Символ опциона на Yahoo (OCC): NU270319C00016000. */
+fun OptionPos.yahooSymbol(): String? = runCatching {
+    val d = java.time.LocalDate.parse(expiry)
+    val ymd = String.format(java.util.Locale.US, "%02d%02d%02d", d.year % 100, d.monthValue, d.dayOfMonth)
+    val k = String.format(java.util.Locale.US, "%08d", Math.round(strike * 1000))
+    symbol.substringBefore('.') + ymd + (if (type == "PUT") "P" else "C") + k
+}.getOrNull()
 
 @Serializable
 data class Settings(
@@ -94,6 +104,8 @@ data class Settings(
     // Просадка по IBKR: от пика 1 года (09.10.2026, +41,0%) до сегодня и худшее падение за год (до 20.11.2026).
     val myDdNow: Double? = -19.3,
     val myDdMax: Double? = -22.7,
+    val deposits: Double = 12755.0,         // всего пополнено, € — для доходности за всё время
+    val firstDeposit: String = "",          // дата первого пополнения (ДД.ММ.ГГГГ) — с неё считаются индексы
 )
 
 @Serializable
@@ -167,7 +179,13 @@ data class AppData(
 )
 
 object Defaults {
-    const val VERSION = 3
+    const val VERSION = 4
+
+    /** Покрытый колл из IBKR (11.12.2026): продано 2 контракта NU 19.03.2027 CALL 16 по $0,30. */
+    val NU_CC = OptionPos(
+        id = 2027031916L, symbol = "NU", type = "CALL", strike = 16.0, expiry = "2027-03-19",
+        alertPct = 3.0, contracts = 2, covered = true, premium = 0.3034, note = "Покрытый колл на 200 акций NU",
+    )
 
     /** Пульс рынка в шапке. */
     val pulse = listOf("^GSPC" to "S&P 500", "^IXIC" to "Nasdaq", "EURUSD=X" to "EUR/USD", "GC=F" to "Золото", "^VIX" to "VIX")
@@ -213,7 +231,9 @@ object Defaults {
             meta[s.symbol]?.let { (sec, dom) -> x = x.copy(sector = x.sector ?: sec, domain = x.domain ?: dom) }
             x
         }
-        return d.copy(stocks = stocks, defaultsVersion = VERSION)
+        var options = d.options
+        if (options.none { it.symbol == "NU" && it.strike == 16.0 && it.expiry == "2027-03-19" }) options = options + NU_CC
+        return d.copy(stocks = stocks, options = options, defaultsVersion = VERSION)
     }
 
     // Справедливые цены посчитаны 4 декабря 2026: прогноз прибыли × обычный множитель с запасом.

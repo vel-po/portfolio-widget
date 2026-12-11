@@ -577,9 +577,24 @@ private fun indexReturn(h: List<com.vel.portfoliowidget.data.Point>?, period: St
 fun BenchmarkCard(data: AppData) {
     val st = data.settings
     var period by remember { mutableStateOf("1y") }
-    val mine = when (period) { "1m" -> st.myRet1m; "ytd" -> st.myRetYtd; else -> st.myRet1y }
-    val spx = indexReturn(data.history["^GSPC"], period)
-    val ndx = indexReturn(data.history["^IXIC"], period)
+    val since = runCatching {
+        val p = st.firstDeposit.trim().split('.', '-', '/')
+        if (p.size == 3 && p[0].length == 4) java.time.LocalDate.of(p[0].toInt(), p[1].toInt(), p[2].toInt())
+        else java.time.LocalDate.of(p[2].toInt(), p[1].toInt(), p[0].toInt())
+    }.getOrNull()
+    val allValue = calcPortfolio(data, true).value
+    val mine = when (period) {
+        "1m" -> st.myRet1m; "ytd" -> st.myRetYtd; "1y" -> st.myRet1y
+        else -> if (st.deposits > 0 && allValue > 0) (allValue / st.deposits - 1) * 100 else null
+    }
+    fun allTime(sym: String): Double? {
+        val h = data.history["all:$sym"] ?: return null
+        val from = since?.atStartOfDay(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: return null
+        val base = priceAt(h, from) ?: return null
+        return (h.last().c / base - 1) * 100
+    }
+    val spx = if (period == "all") allTime("^GSPC") else indexReturn(data.history["^GSPC"], period)
+    val ndx = if (period == "all") allTime("^IXIC") else indexReturn(data.history["^IXIC"], period)
     // DALBAR QAIB 2026: в 2025 году средний частный инвестор в акциях получил +17,16% при S&P 500 +17,88%.
     val rows = listOfNotNull(
         Triple("Мой портфель", mine, Pro.Accent),
@@ -590,7 +605,7 @@ fun BenchmarkCard(data: AppData) {
     val maxAbs = rows.mapNotNull { it.second }.maxOfOrNull { abs(it) }?.coerceAtLeast(1.0) ?: 1.0
     ProCard("Моя доходность против рынка") {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf("1m" to "1 месяц", "ytd" to "С начала года", "1y" to "1 год").forEach { (k, label) ->
+            listOf("1m" to "1 мес", "ytd" to "С нач. года", "1y" to "1 год", "all" to "Всё время").forEach { (k, label) ->
                 TextButton(onClick = { period = k }) { Text(label, fontSize = 12.sp, color = if (period == k) Pro.Accent else Pro.Sub) }
             }
         }
@@ -617,7 +632,9 @@ fun BenchmarkCard(data: AppData) {
             )
         }
         Text(
-            "Ваша доходность — TWR из IBKR в евро на ${st.myRetAsOf}, вписывается в ⚙ → «Мой портфель». Индексы — в долларах. " +
+            (if (period == "all") "За всё время: (стоимость портфеля − пополнения ${Fmt.money(st.deposits, "EUR")}) / пополнения. " +
+                (if (since == null) "Чтобы сравнить с индексами, укажите дату первого пополнения в ⚙ → «Мой портфель». " else "Индексы — с ${st.firstDeposit}. ")
+            else "Ваша доходность — TWR из IBKR в евро на ${st.myRetAsOf}, вписывается в ⚙ → «Мой портфель». Индексы — в долларах. ") +
                 "*Средний частный инвестор в фонды акций — DALBAR, 2025 год: +17,16% при S&P 500 +17,88%.",
             fontSize = 10.sp, color = Pro.Sub,
         )

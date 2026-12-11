@@ -113,7 +113,9 @@ object Calc {
 
     // ---- Опционы ----
 
-    fun optionAlertPrice(o: OptionPos): Double = o.alertPrice ?: if (o.type == "PUT") {
+    fun optionAlertPrice(o: OptionPos): Double = o.alertPrice ?: if (o.covered) {
+        o.strike * (1 - o.alertPct / 100)   // покрытый колл: заранее, пока цена ещё ниже страйка
+    } else if (o.type == "PUT") {
         o.strike * (1 - o.alertPct / 100)
     } else {
         o.strike * (1 + o.alertPct / 100)
@@ -126,6 +128,15 @@ object Calc {
     fun optionLevel(o: OptionPos, price: Double, slackPct: Double = 0.0): Int {
         val alert = optionAlertPrice(o)
         val f = slackPct / 100
+        if (o.covered) {
+            // 1 — цена подходит к страйку (в 2 раза дальше сигнала), 2 — дошла до цены сигнала: акции могут забрать
+            val warn = o.strike - (o.strike - alert) * 2
+            return when {
+                price >= alert * (1 - f) -> 2
+                price >= warn * (1 - f) -> 1
+                else -> 0
+            }
+        }
         return if (o.type == "PUT") {
             when {
                 price <= alert * (1 + f) -> 2
