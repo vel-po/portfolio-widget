@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.vel.portfoliowidget.data.yahooSymbol
 import com.vel.portfoliowidget.data.AlertState
 import com.vel.portfoliowidget.data.LogEntry
 import com.vel.portfoliowidget.data.Mode
