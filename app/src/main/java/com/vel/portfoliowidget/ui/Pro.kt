@@ -1,5 +1,6 @@
 package com.vel.portfoliowidget.ui
 
+import com.vel.portfoliowidget.data.yahooSymbol
 import androidx.compose.animation.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -223,6 +224,14 @@ fun calcPortfolio(data: AppData, bySector: Boolean): PortfolioCalc {
         s.avgCost?.let { cost += toEur(n * it, cur, eurusd) }
         val key = if (bySector) (s.sector ?: "Другое") else Fmt.ticker(s.symbol)
         parts[key] = (parts[key] ?: 0.0) + v
+    }
+    // проданные (покрытые) коллы — обязательство: вычитаем их текущую стоимость, как IBKR
+    data.options.filter { it.covered }.forEach { o ->
+        val oq = o.yahooSymbol()?.let { data.quotes[it] } ?: return@forEach
+        val v = toEur(oq.price * o.contracts * 100, "USD", eurusd)
+        value -= v
+        oq.prevClose?.let { day -= toEur((oq.price - it) * o.contracts * 100, "USD", eurusd) }
+        o.premium?.let { cost -= toEur(it * o.contracts * 100, "USD", eurusd) }
     }
     val cash = data.settings.cashEur
     if (cash > 0) { value += cash; cost += cash; parts["Наличные"] = (parts["Наличные"] ?: 0.0) + cash }
@@ -559,9 +568,9 @@ private fun priceAt(points: List<com.vel.portfoliowidget.data.Point>, t: Long): 
 }
 
 /** Доходность индекса за период из дневной истории. */
-private fun indexReturn(h: List<com.vel.portfoliowidget.data.Point>?, period: String): Double? {
+private fun indexReturn(h: List<com.vel.portfoliowidget.data.Point>?, period: String, live: Double? = null): Double? {
     if (h == null || h.size < 5) return null
-    val last = h.last()
+    val lastC = live ?: h.last().c
     val now = java.time.LocalDate.now()
     val start = when (period) {
         "1m" -> now.minusMonths(1)
@@ -569,7 +578,19 @@ private fun indexReturn(h: List<com.vel.portfoliowidget.data.Point>?, period: St
         else -> now.minusYears(1)
     }.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
     val base = priceAt(h, start) ?: return null
-    return (last.c / base - 1) * 100
+    return (lastC / base - 1) * 100
+}
+
+/**
+ * Моя доходность «вживую»: цифра из IBKR на дату + изменение стоимости портфеля с той даты.
+ * (1 + r) × (стоимость сейчас / стоимость в IBKR на дату) − 1. Пополнения после даты исказят — тогда обновите цифры.
+ */
+fun liveMine(base: Double?, data: AppData): Double? {
+    base ?: return null
+    val nav = data.settings.myNavAsOf ?: return base
+    val now = calcPortfolio(data, true)
+    if (now.noPrice.isNotEmpty() || now.value <= 0) return base
+    return ((1 + base / 100) * (now.value / nav) - 1) * 100
 }
 
 /** Бенчмарк: моя доходность из IBKR против S&P 500, Nasdaq и среднего частного инвестора. */
@@ -584,17 +605,17 @@ fun BenchmarkCard(data: AppData) {
     }.getOrNull()
     val allValue = calcPortfolio(data, true).value
     val mine = when (period) {
-        "1m" -> st.myRet1m; "ytd" -> st.myRetYtd; "1y" -> st.myRet1y
+        "1m" -> liveMine(st.myRet1m, data); "ytd" -> liveMine(st.myRetYtd, data); "1y" -> liveMine(st.myRet1y, data)
         else -> if (st.deposits > 0 && allValue > 0) (allValue / st.deposits - 1) * 100 else null
     }
     fun allTime(sym: String): Double? {
         val h = data.history["all:$sym"] ?: return null
         val from = since?.atStartOfDay(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: return null
         val base = priceAt(h, from) ?: return null
-        return (h.last().c / base - 1) * 100
+        return ((data.quotes[sym]?.price ?: h.last().c) / base - 1) * 100
     }
-    val spx = if (period == "all") allTime("^GSPC") else indexReturn(data.history["^GSPC"], period)
-    val ndx = if (period == "all") allTime("^IXIC") else indexReturn(data.history["^IXIC"], period)
+    val spx = if (period == "all") allTime("^GSPC") else indexReturn(data.history["^GSPC"], period, data.quotes["^GSPC"]?.price)
+    val ndx = if (period == "all") allTime("^IXIC") else indexReturn(data.history["^IXIC"], period, data.quotes["^IXIC"]?.price)
     // DALBAR QAIB 2026: в 2025 году средний частный инвестор в акциях получил +17,16% при S&P 500 +17,88%.
     val rows = listOfNotNull(
         Triple("Мой портфель", mine, Pro.Accent),
@@ -634,7 +655,7 @@ fun BenchmarkCard(data: AppData) {
         Text(
             (if (period == "all") "За всё время: (стоимость портфеля − пополнения ${Fmt.money(st.deposits, "EUR")}) / пополнения. " +
                 (if (since == null) "Чтобы сравнить с индексами, укажите дату первого пополнения в ⚙ → «Мой портфель». " else "Индексы — с ${st.firstDeposit}. ")
-            else "Ваша доходность — TWR из IBKR в евро на ${st.myRetAsOf}, вписывается в ⚙ → «Мой портфель». Индексы — в долларах. ") +
+            else "Ваша доходность — TWR из IBKR в евро на ${st.myRetAsOf}, дальше пересчитывается по текущим ценам. Индексы — в долларах, по текущей цене. ") +
                 "*Средний частный инвестор в фонды акций — DALBAR, 2025 год: +17,16% при S&P 500 +17,88%.",
             fontSize = 10.sp, color = Pro.Sub,
         )
@@ -653,14 +674,17 @@ private fun drawdown(h: List<com.vel.portfoliowidget.data.Point>?): Pair<Double,
     return (h.last().c / peak - 1) * 100 to worst
 }
 
+private fun drawdownLive(h: List<com.vel.portfoliowidget.data.Point>?, live: Double?): Pair<Double, Double>? =
+    drawdown(if (h != null && live != null) h + com.vel.portfoliowidget.data.Point(System.currentTimeMillis(), live) else h)
+
 /** Просадка: насколько портфель ниже своего максимума и худшее падение за год — против индексов. */
 @Composable
 fun DrawdownCard(data: AppData) {
     val st = data.settings
-    val spx = drawdown(data.history["^GSPC"])
-    val ndx = drawdown(data.history["^IXIC"])
+    val spx = drawdownLive(data.history["^GSPC"], data.quotes["^GSPC"]?.price)
+    val ndx = drawdownLive(data.history["^IXIC"], data.quotes["^IXIC"]?.price)
     val rows = listOf(
-        Triple("Мой портфель", st.myDdNow, st.myDdMax),
+        Triple("Мой портфель", liveMine(st.myDdNow, data)?.coerceAtMost(0.0), st.myDdMax?.let { m -> minOf(m, liveMine(st.myDdNow, data) ?: m) }),
         Triple("S&P 500", spx?.first, spx?.second),
         Triple("Nasdaq", ndx?.first, ndx?.second),
     )

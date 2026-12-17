@@ -94,18 +94,19 @@ data class Settings(
     val appBgStamp: Long = 0,               // меняется при выборе новой картинки
     val proTheme: Boolean = true,           // тёмная «биржевая» тема
     val hideAmounts: Boolean = false,       // скрыть суммы — вместо них состав по секторам
-    val cashEur: Double = 17.61,            // наличные на счёте, €
+    val cashEur: Double = 4.29,            // наличные на счёте, €
     val benchmark: String = "^GSPC",        // с чем сравнивать портфель
     // Моя доходность из IBKR (TWR, в евро). Вписывается вручную — синхронизации нет.
-    val myRet1m: Double? = -6.58,
-    val myRetYtd: Double? = 15.90,
-    val myRet1y: Double? = 13.71,
-    val myRetAsOf: String = "11.12.2026",
+    val myRet1m: Double? = -3.59,
+    val myRetYtd: Double? = 19.20,
+    val myRet1y: Double? = 21.45,
+    val myRetAsOf: String = "17.12.2026",
+    val myNavAsOf: Double? = 13000.26,      // стоимость счёта в IBKR на ту же дату — от неё цифры пересчитываются вживую
     // Просадка по IBKR: от пика 1 года (09.10.2026, +41,0%) до сегодня и худшее падение за год (до 20.11.2026).
-    val myDdNow: Double? = -19.3,
+    val myDdNow: Double? = -17.0,
     val myDdMax: Double? = -22.7,
-    val deposits: Double = 12755.0,         // всего пополнено, € — для доходности за всё время
-    val firstDeposit: String = "",          // дата первого пополнения (ДД.ММ.ГГГГ) — с неё считаются индексы
+    val deposits: Double = 12641.0,         // всего пополнено, € — для доходности за всё время
+    val firstDeposit: String = "16.12.2025",          // дата первого пополнения (ДД.ММ.ГГГГ) — с неё считаются индексы
 )
 
 @Serializable
@@ -179,7 +180,7 @@ data class AppData(
 )
 
 object Defaults {
-    const val VERSION = 4
+    const val VERSION = 5
 
     /** Покрытый колл из IBKR (11.12.2026): продано 2 контракта NU 19.03.2027 CALL 16 по $0,30. */
     val NU_CC = OptionPos(
@@ -190,12 +191,12 @@ object Defaults {
     /** Пульс рынка в шапке. */
     val pulse = listOf("^GSPC" to "S&P 500", "^IXIC" to "Nasdaq", "EURUSD=X" to "EUR/USD", "GC=F" to "Золото", "^VIX" to "VIX")
 
-    /** Позиции из IBKR на 10.12.2026: количество и средняя цена. Дальше — правится в приложении. */
+    /** Позиции из IBKR на 17.12.2026: количество и средняя цена. Дальше — правится в приложении. */
     private val holdings = mapOf(
         "AMD" to (1.0 to 197.54), "AMZN" to (1.0 to 217.80), "ARM" to (1.0 to 110.47), "EGLN.F" to (11.0 to 70.61),
         "ETN" to (1.0 to 408.75), "GOOGL" to (7.0085 to 300.05), "GRID.DE" to (14.0 to 56.02), "NU" to (201.0 to 13.00),
-        "NVDA" to (11.0032 to 170.76), "RXRX" to (55.0 to 4.40), "SCHD" to (8.2366 to 27.52), "SPYD.DE" to (7.9 to 74.82),
-        "TSM" to (6.0081 to 353.30), "UBER" to (17.0 to 71.03), "UNIC.PA" to (10.0 to 15.03), "URA" to (6.0 to 59.23),
+        "NVDA" to (11.0032 to 170.76), "RXRX" to (61.0 to 4.24), "SCHD" to (8.2366 to 27.52), "SPYD.DE" to (7.9 to 74.82),
+        "TSM" to (6.0081 to 353.30), "UBER" to (18.0 to 70.48), "UNIC.PA" to (10.0 to 15.03), "URA" to (6.0 to 59.23),
         "VUAA.DE" to (5.4 to 130.09),
     )
 
@@ -227,13 +228,20 @@ object Defaults {
         if (stocks.none { it.symbol == UNIC.symbol }) stocks = stocks + UNIC
         stocks = stocks.map { s ->
             var x = s
-            holdings[s.symbol]?.let { (n, c) -> if (x.shares == null) x = x.copy(shares = n, avgCost = c) }
+            // v5: позиции сверены с IBKR 17.12.2026 — записываем точные количества и цены покупки
+            holdings[s.symbol]?.let { (n, c) -> if (x.shares == null || d.defaultsVersion < 5) x = x.copy(shares = n, avgCost = c) }
             meta[s.symbol]?.let { (sec, dom) -> x = x.copy(sector = x.sector ?: sec, domain = x.domain ?: dom) }
             x
         }
         var options = d.options
         if (options.none { it.symbol == "NU" && it.strike == 16.0 && it.expiry == "2027-03-19" }) options = options + NU_CC
-        return d.copy(stocks = stocks, options = options, defaultsVersion = VERSION)
+        val fresh = Settings()
+        val st = if (d.defaultsVersion < 5) d.settings.copy(
+            cashEur = fresh.cashEur, myRet1m = fresh.myRet1m, myRetYtd = fresh.myRetYtd, myRet1y = fresh.myRet1y,
+            myRetAsOf = fresh.myRetAsOf, myNavAsOf = fresh.myNavAsOf, myDdNow = fresh.myDdNow, myDdMax = fresh.myDdMax,
+            deposits = fresh.deposits, firstDeposit = fresh.firstDeposit,
+        ) else d.settings
+        return d.copy(stocks = stocks, options = options, settings = st, defaultsVersion = VERSION)
     }
 
     // Справедливые цены посчитаны 4 декабря 2026: прогноз прибыли × обычный множитель с запасом.

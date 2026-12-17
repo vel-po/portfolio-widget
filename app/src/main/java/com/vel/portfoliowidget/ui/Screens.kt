@@ -679,6 +679,7 @@ fun SettingsScreen(data: AppData, actions: Actions) {
             Box(Modifier.weight(1f)) { NumberField("Худшая за год, %", st.myDdMax?.let(::trimNum) ?: "") { v -> set { it.copy(myDdMax = Fmt.num(v)) } } }
         }
         OutlinedTextField(st.myRetAsOf, { v -> set { it.copy(myRetAsOf = v) } }, label = { Text("По состоянию на") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        NumberField("Стоимость счёта в IBKR на эту дату, €", st.myNavAsOf?.let(::trimNum) ?: "") { v -> set { it.copy(myNavAsOf = Fmt.num(v)) } }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.weight(1f)) { NumberField("Всего пополнено, €", trimNum(st.deposits)) { v -> Fmt.num(v)?.let { n -> set { it.copy(deposits = n) } } } }
             Box(Modifier.weight(1f)) {
