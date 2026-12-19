@@ -217,6 +217,9 @@ data class Property(
     val rooms: Int? = null,
     val ppm: List<Point> = emptyList(),      // цена за м² по объявлениям — история замеров
     val ppmNote: String? = null,             // откуда последний замер
+    val ppmLow: Double? = null,              // нижняя четверть цен за м² (дешёвые варианты)
+    val ppmHigh: Double? = null,             // верхняя четверть
+    val ppmSources: Map<String, String> = emptyMap(), // источник → итог проверки
 )
 
 object Defaults {

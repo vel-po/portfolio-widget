@@ -159,6 +159,13 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
                         (if (hide) "" else (if (diff >= 0) "+" else "−") + money(kotlin.math.abs(diff), p.currency) + "  ") + pct((est.first / buy - 1) * 100) + " к цене покупки",
                         fontSize = 13.sp, color = if (diff >= 0) Pro.Up else Pro.Down, fontWeight = FontWeight.SemiBold,
                     )
+                    Estate.parseDate(p.purchaseDate)?.let { d ->
+                        val yrs = java.time.temporal.ChronoUnit.DAYS.between(d, java.time.LocalDate.now()) / 365.25
+                        if (yrs >= 0.5 && est.first > 0) Text(
+                            String.format(Locale.US, "За %.1f г. — в среднем %+.1f%% в год", yrs, (Math.pow(est.first / buy, 1 / yrs) - 1) * 100),
+                            fontSize = 11.sp, color = Pro.Sub,
+                        )
+                    }
                 }
                 if (p.share != 100.0 || p.mortgage != null) equity(p, data)?.let {
                     Text("Ваша часть: " + (if (hide) "•••" else money(it, p.currency)) + " (доля ${trimNum(p.share)}%" + (p.mortgage?.let { m -> ", ипотека " + (if (hide) "•••" else money(m, p.currency)) } ?: "") + ")", fontSize = 12.sp)
@@ -172,6 +179,15 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
             val l = p.ppm.last()
             Spacer(Modifier.height(6.dp))
             Text("Цена м² по объявлениям: ${money(l.c, p.currency)}" + (p.area?.let { " × ${trimNum(it)} м²" } ?: " — впишите площадь"), fontSize = 12.sp)
+            if (p.ppmLow != null && p.ppmHigh != null) {
+                Text(
+                    "Обычно от ${money(p.ppmLow, p.currency)} до ${money(p.ppmHigh, p.currency)} за м²" +
+                        (p.area?.let { a -> if (hide) "" else " → квартира ${money(p.ppmLow * a, p.currency)} – ${money(p.ppmHigh * a, p.currency)}" } ?: ""),
+                    fontSize = 11.sp, color = Pro.Sub,
+                )
+            }
+            p.ppmSources.forEach { (k, v) -> Text("• $k: $v", fontSize = 11.sp, color = Pro.Sub) }
+            Text("Это цены в объявлениях — реальные сделки обычно на 5–10% ниже.", fontSize = 11.sp, color = Pro.Sub)
             if (p.ppm.size >= 2) {
                 val prev = p.ppm[p.ppm.size - 2]; val first = p.ppm.first()
                 Text(
@@ -206,8 +222,15 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
         if (p.country != "Нидерланды" && p.countryCode != "NL") {
             var pick by remember { mutableStateOf(false) }
             val sites = sitesFor(p)
-            if (sites.isNotEmpty()) OutlinedButton(onClick = { pick = true }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                Text("Цена по объявлениям (" + sites.joinToString(", ") { it.first } + ")")
+            if (autoSources(p).isNotEmpty()) {
+                val old = p.ppm.lastOrNull()?.let { System.currentTimeMillis() - it.t > 7L * 24 * 3600 * 1000 } ?: true
+                if (old) Text("Цена давно не проверялась — нажмите кнопку ниже.", fontSize = 12.sp, color = Pro.Warn, modifier = Modifier.padding(top = 6.dp))
+                Button(onClick = { SweepActivity.open(ctx, p.id) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Text("Проверить все источники сейчас")
+                }
+            }
+            if (sites.isNotEmpty()) TextButton(onClick = { pick = true }) {
+                Text("…или открыть сайт вручную (" + sites.joinToString(", ") { it.first } + ")", fontSize = 12.sp)
             }
             if (pick) AlertDialog(
                 onDismissRequest = { pick = false },

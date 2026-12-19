@@ -39,7 +39,7 @@ class PriceBrowserActivity : Activity() {
          * Для каждой цены «… ₽/м²» на странице ищет карточку объявления вокруг неё
          * и достаёт из карточки площадь и число комнат. Возвращает [[цена м², площадь, комнаты], …].
          */
-        private const val JS = """(function(){
+        const val JS = """(function(){
           var out=[], used=new Set();
           var re=/(\d[\d \u00a0\u202f]{2,})\s*(?:₽|руб\.?|грн\.?|\$|€|USD|EUR)\s*(?:\/|за)\s*(?:1\s*)?(?:м|кв)/;
           var els=document.querySelectorAll('body *');
