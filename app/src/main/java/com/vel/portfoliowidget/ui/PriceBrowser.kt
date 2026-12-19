@@ -48,10 +48,10 @@ class PriceBrowserActivity : Activity() {
             var t=el.textContent||''; if(t.length>80) continue;
             var m=t.match(re); if(!m) continue;
             var v=parseInt(m[1].replace(/[^\d]/g,'')); if(!(v>5000&&v<10000000)) continue;
-            var card=el, area=null, rooms=null;
+            var card=el, area=null, rooms=null, ctext='';
             for(var k=0;k<10&&card.parentElement;k++){
               card=card.parentElement; var ct=(card.innerText||'');
-              if(ct.length>2500) break;
+              if(ct.length>2500) break; ctext=ct;
               var clean=ct.replace(/(₽|руб\.?|грн\.?|\$|€|USD|EUR)\s*(\/|за)\s*(1\s*)?(м²?|кв\.?\s*м)/g,' ');
               var am=clean.match(/(\d{1,3}(?:[.,]\d{1,2})?)\s*м²/);
               if(am){ area=parseFloat(am[1].replace(',','.'));
@@ -59,13 +59,36 @@ class PriceBrowserActivity : Activity() {
                 break; }
             }
             if(used.has(card)) continue; used.add(card);
-            out.push([v,area,rooms]);
+            out.push([v,area,rooms,ctext.toLowerCase().slice(0,600)]);
           }
           if(out.length==0){
             var t2=document.body?document.body.innerText:'', g=new RegExp(re.source,'g'), mm;
-            while((mm=g.exec(t2))){var x=parseInt(mm[1].replace(/[^\d]/g,''));if(x>5000&&x<10000000)out.push([x,null,null]);}
+            while((mm=g.exec(t2))){var x=parseInt(mm[1].replace(/[^\d]/g,''));if(x>5000&&x<10000000)out.push([x,null,null,'']);}
           }
           return JSON.stringify(out);})()"""
+
+        data class Row(val ppm: Double, val area: Double?, val rooms: Int?, val text: String)
+
+        fun parse(raw: String): List<Row> = runCatching {
+            val arr = org.json.JSONArray(org.json.JSONTokener(raw).nextValue() as String)
+            (0 until arr.length()).map { k ->
+                val a = arr.getJSONArray(k)
+                Row(a.getDouble(0), if (a.isNull(1)) null else a.getDouble(1), if (a.isNull(2)) null else a.getInt(2), a.optString(3, ""))
+            }
+        }.getOrDefault(emptyList())
+
+        /** Основа названия без окончаний: «самара» → «самар», ловит «Самаре», «Самарская». */
+        fun stem(w: String): String = w.lowercase().trim().let { if (it.length > 5) it.dropLast(2) else it }
+
+        /** Только объявления из вашего города/улицы (по тексту карточки). Если в карточках адреса нет — как есть. */
+        fun local(rows: List<Row>, city: String?, street: String?): Pair<List<Row>, Boolean> {
+            val keys = listOfNotNull(city?.takeIf { it.length >= 3 }?.let(::stem), street?.takeIf { it.length >= 4 }?.let(::stem))
+            if (keys.isEmpty()) return rows to true
+            val withText = rows.filter { it.text.isNotBlank() }
+            if (withText.isEmpty()) return rows to true
+            val ok = withText.filter { r -> keys.any { r.text.contains(it) } }
+            return ok to (ok.size >= 3)
+        }
 
         /** Похожие квартиры: те же комнаты и площадь ±25%; если мало — шире; если совсем мало — все. */
         fun pick(rows: List<Triple<Double, Double?, Int?>>, area: Double?, rooms: Int?): Pair<List<Double>, String> {
@@ -112,13 +135,7 @@ class PriceBrowserActivity : Activity() {
             web.evaluateJavascript(JS) { raw ->
                 val area = intent.getDoubleExtra("area", -1.0).takeIf { it > 0 }
                 val rooms = intent.getIntExtra("rooms", -1).takeIf { it >= 0 }
-                val rows = runCatching {
-                    val arr = org.json.JSONArray(org.json.JSONTokener(raw).nextValue() as String)
-                    (0 until arr.length()).map { i ->
-                        val r = arr.getJSONArray(i)
-                        Triple(r.getDouble(0), if (r.isNull(1)) null else r.getDouble(1), if (r.isNull(2)) null else r.getInt(2))
-                    }
-                }.getOrDefault(emptyList())
+                val rows = parse(raw).map { Triple(it.ppm, it.area, it.rooms) }
                 val (picked, how) = pick(rows, area, rooms)
                 val nums = picked.sorted()
                 if (nums.size < 2) {

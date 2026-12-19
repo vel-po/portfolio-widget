@@ -25,6 +25,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+fun cityOf(p: Property): String = Estate.cleanAddress(p.address).split(',').firstOrNull()?.trim()?.removePrefix("г.")?.removePrefix("город")?.trim().orEmpty()
+fun streetOf(p: Property): String? = Estate.cleanAddress(p.address).split(',').map { it.trim() }
+    .firstOrNull { s -> s.any { it.isLetter() } && s.any { it.isDigit() } }
+    ?.replace(Regex("(?iu)(ул\\.?|улица|пр-т|проспект|пер\\.?|переулок|б-р|бульвар|ш\\.|шоссе)\\s*"), "")
+    ?.replace(Regex("\\s*(д\\.|дом)?\\s*\\d+[а-яА-Яa-zA-Z/\\-]*\\s*$"), "")?.trim()?.split(' ')?.maxByOrNull { it.length }
+
 /** Все источники объявлений для объекта: (название, ссылка). Поиск уже по городу/адресу, комнатам и площади. */
 fun autoSources(p: Property): List<Pair<String, String>> {
     val addr = Estate.cleanAddress(p.address)
@@ -47,7 +53,7 @@ fun autoSources(p: Property): List<Pair<String, String>> {
                 "ЦИАН (район)" to "https://www.cian.ru/cat.php?deal_type=sale&engine_version=2&offer_type=flat$rooms&in_polygon%5B1%5D=$poly"
             },
             box?.let { (s, w, n, e) ->
-                "Яндекс (район)" to "https://realty.yandex.ru/moskva/kupit/kvartira/?leftLongitude=$w&rightLongitude=$e&topLatitude=$n&bottomLatitude=$s"
+                "Яндекс (район)" to "https://realty.yandex.ru/rossiya/kupit/kvartira/?leftLongitude=$w&rightLongitude=$e&topLatitude=$n&bottomLatitude=$s"
             },
         )
         "UA" -> listOf(
@@ -76,7 +82,7 @@ class SweepActivity : Activity() {
     private var sources: List<Pair<String, String>> = emptyList()
     private var i = 0
     private var token = 0
-    private val rows = mutableListOf<Triple<Double, Double?, Int?>>()
+    private val rows = mutableListOf<PriceBrowserActivity.Row>()
     private val report = linkedMapOf<String, String>()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -138,13 +144,10 @@ class SweepActivity : Activity() {
             val o = runCatching { org.json.JSONObject(org.json.JSONTokener(r).nextValue() as String) }.getOrNull()
             web.evaluateJavascript(PriceBrowserActivity.JS) { raw ->
                 if (t != token) return@evaluateJavascript
-                val got = runCatching {
-                    val arr = org.json.JSONArray(org.json.JSONTokener(raw).nextValue() as String)
-                    (0 until arr.length()).map { k ->
-                        val a = arr.getJSONArray(k)
-                        Triple(a.getDouble(0), if (a.isNull(1)) null else a.getDouble(1), if (a.isNull(2)) null else a.getInt(2))
-                    }
-                }.getOrDefault(emptyList())
+                val all = PriceBrowserActivity.parse(raw)
+                val (localRows, enough) = PriceBrowserActivity.local(all, prop.city ?: cityOf(prop), streetOf(prop))
+                val got = if (enough) localRows else emptyList()
+                if (all.isNotEmpty() && !enough) { done("объявления не из вашего города — не учтены"); return@evaluateJavascript }
                 when {
                     got.isEmpty() && o?.optBoolean("captcha") == true -> {
                         status.text = "${sources[i].first}: сайт просит подтвердить, что вы не робот. Пройдите проверку и нажмите «Повторить» — или «Пропустить»."
@@ -153,10 +156,10 @@ class SweepActivity : Activity() {
                     got.isNotEmpty() && o?.optBoolean("city") == false -> done("не ваш город — не учтён")
                     got.isEmpty() -> done("объявлений с ценой за м² не найдено")
                     else -> {
-                        rows += got
-                        val (picked, _) = PriceBrowserActivity.pick(got, prop.area, prop.rooms)
-                        val med = picked.sorted().let { it[it.size / 2] }
-                        done("${picked.size} похожих, медиана " + String.format(Locale.GERMANY, "%,.0f", med) + " за м²")
+                        rows += got.filter { r -> rows.none { it.ppm == r.ppm && it.area == r.area } }   // одно объявление на разных сайтах — один раз
+                        val inHouse = got.count { houseMatch(it.text) }
+                        val med = got.map { it.ppm }.sorted().let { it[it.size / 2] }
+                        done("${got.size} объявл." + (if (inHouse > 0) ", в вашем доме: $inHouse" else "") + ", медиана " + String.format(Locale.GERMANY, "%,.0f", med) + " за м²")
                     }
                 }
             }
@@ -171,14 +174,37 @@ class SweepActivity : Activity() {
         next()
     }
 
+    private val streetKey by lazy { streetOf(prop)?.takeIf { it.length >= 4 }?.let(PriceBrowserActivity::stem) }
+    private val house by lazy {
+        Regex("(\\d+[а-яА-Я]?)(?:\\s*(?:к|корп\\.?|/)\\s*\\d+)?\\s*$").find(
+            Estate.cleanAddress(prop.address).split(',').map { it.trim() }.firstOrNull { s -> s.any { it.isLetter() } && s.any { it.isDigit() } } ?: ""
+        )?.groupValues?.get(1)?.lowercase()
+    }
+
+    /** Карточка про ваш дом: та же улица и тот же номер дома. */
+    private fun houseMatch(t: String): Boolean {
+        val k = streetKey ?: return false; val h = house ?: return false
+        val i = t.indexOf(k); if (i < 0) return false
+        return Regex("(^|[^0-9])" + Regex.escape(h) + "([^0-9]|$)").containsMatchIn(t.substring(i, minOf(t.length, i + k.length + 40)))
+    }
+
     private fun finishSweep() {
         token++
-        val (picked, how) = PriceBrowserActivity.pick(rows, prop.area, prop.rooms)
+        // Сначала ваш дом, потом ваша улица, потом весь район/город — берём самый близкий уровень, где хватает объявлений.
+        val tiers = listOf(
+            Triple("ваш дом", rows.filter { houseMatch(it.text) }, 2),
+            Triple("ваша улица", rows.filter { r -> streetKey?.let { r.text.contains(it) } == true }, 3),
+            Triple("район/город", rows.toList(), 3),
+        )
+        fun similar(l: List<PriceBrowserActivity.Row>) = PriceBrowserActivity.pick(l.map { Triple(it.ppm, it.area, it.rooms) }, prop.area, prop.rooms).first.size
+        val (level, base, _) = tiers.firstOrNull { (_, l, min) -> similar(l) >= min } ?: tiers.last()
+        val (picked, how0) = PriceBrowserActivity.pick(base.map { Triple(it.ppm, it.area, it.rooms) }, prop.area, prop.rooms)
+        val how = "$level, $how0"
         val nums = picked.sorted()
         val date = SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date())
         sources.drop(report.size).forEach { (n, _) -> report.putIfAbsent(n, "не проверен") }
         val text = StringBuilder()
-        if (nums.size >= 3) {
+        if (nums.size >= 2 && level == "ваш дом" || nums.size >= 3) {
             val cut = (nums.size * 0.1).toInt()
             val core = nums.subList(cut, nums.size - cut).ifEmpty { nums }
             val med = core[core.size / 2]

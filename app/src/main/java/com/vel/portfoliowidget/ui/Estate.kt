@@ -187,6 +187,7 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
                 )
             }
             p.ppmSources.forEach { (k, v) -> Text("• $k: $v", fontSize = 11.sp, color = Pro.Sub) }
+            Text(p.ppmNote ?: "", fontSize = 11.sp, color = Pro.Sub)
             Text("Это цены в объявлениях — реальные сделки обычно на 5–10% ниже.", fontSize = 11.sp, color = Pro.Sub)
             if (p.ppm.size >= 2) {
                 val prev = p.ppm[p.ppm.size - 2]; val first = p.ppm.first()
@@ -245,6 +246,37 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
                     }
                 },
                 confirmButton = { TextButton(onClick = { pick = false }) { Text("Закрыть") } },
+            )
+        }
+        var manualPpm by remember { mutableStateOf(false) }
+        if (p.country != "Нидерланды" && p.countryCode != "NL") TextButton(onClick = { manualPpm = true }) {
+            Text("Вписать цену за м² самому / убрать неверный замер", fontSize = 12.sp)
+        }
+        if (manualPpm) {
+            var v by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { manualPpm = false },
+                title = { Text("Цена за м² сейчас") },
+                text = {
+                    Column {
+                        Text("Средняя цена за м² похожих квартир в объявлениях, в валюте объекта. Сохранится как новый замер — от него считается стоимость и рост.", fontSize = 12.sp)
+                        NumberField("Цена за м²", v) { v = it }
+                        if (p.ppm.isNotEmpty()) TextButton(onClick = {
+                            Store.edit(ctx) { d -> d.copy(properties = d.properties.map { x -> if (x.id != p.id) x else x.copy(ppm = x.ppm.dropLast(1), ppmLow = null, ppmHigh = null, ppmSources = emptyMap(), ppmNote = "последний замер удалён") }) }
+                            manualPpm = false
+                        }) { Text("Удалить последний замер (" + money(p.ppm.last().c, p.currency) + ")", color = Pro.Down) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        Fmt.num(v)?.takeIf { it > 0 }?.let { n ->
+                            val note = "вписано вручную, " + java.text.SimpleDateFormat("dd.MM.yyyy", Locale.US).format(java.util.Date())
+                            Store.edit(ctx) { d -> d.copy(properties = d.properties.map { x -> if (x.id != p.id) x else x.copy(ppm = x.ppm + com.vel.portfoliowidget.data.Point(System.currentTimeMillis(), n), ppmLow = null, ppmHigh = null, ppmSources = emptyMap(), ppmNote = note) }) }
+                        }
+                        manualPpm = false
+                    }) { Text("Сохранить") }
+                },
+                dismissButton = { TextButton(onClick = { manualPpm = false }) { Text("Отмена") } },
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
