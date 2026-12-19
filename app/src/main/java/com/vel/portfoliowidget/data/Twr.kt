@@ -84,7 +84,16 @@ object Twr {
             "1y" -> today.minusYears(1)
             else -> null
         }
-        val base = if (from == null) pts.first().c else at(pts, ms(from)) ?: return null
+        if (from == null) {
+            val st = d.settings
+            val asOf = parse(st.incepAsOf)
+            if (st.incepRet != null && asOf != null) {
+                val b = at(pts, ms(asOf)) ?: return null
+                return ((1 + st.incepRet / 100) * now / b - 1) * 100
+            }
+            return (now / pts.first().c - 1) * 100
+        }
+        val base = at(pts, ms(from)) ?: return null
         return (now / base - 1) * 100
     }
 
@@ -98,5 +107,13 @@ object Twr {
         return (pts.last() / peak - 1) * 100 to worst
     }
 
-    fun startDate(d: AppData): LocalDate = d.twr.firstOrNull()?.let { day(it.t) } ?: START
+    fun parse(s: String): LocalDate? = runCatching {
+        val p = s.trim().split('.', '-', '/')
+        if (p[0].length == 4) LocalDate.of(p[0].toInt(), p[1].toInt(), p[2].toInt())
+        else LocalDate.of(p[2].toInt(), p[1].toInt(), p[0].toInt())
+    }.getOrNull()
+
+    fun startDate(d: AppData): LocalDate =
+        (if (d.settings.incepRet != null) parse(d.settings.incepStart) else null)
+            ?: d.twr.firstOrNull()?.let { day(it.t) } ?: START
 }

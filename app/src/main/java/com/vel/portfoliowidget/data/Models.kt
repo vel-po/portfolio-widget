@@ -106,7 +106,10 @@ data class Settings(
     val myDdNow: Double? = -17.0,
     val myDdMax: Double? = -22.7,
     val deposits: Double = 12641.0,         // всего пополнено, € — для доходности за всё время
-    val firstDeposit: String = "16.12.2025",          // дата первого пополнения (ДД.ММ.ГГГГ) — с неё считаются индексы
+    val firstDeposit: String = "16.12.2025",
+    val incepRet: Double? = null,           // доходность «с открытия счёта» из IBKR, %
+    val incepAsOf: String = "",             // на какую дату эта цифра
+    val incepStart: String = "",            // дата открытия счёта          // дата первого пополнения (ДД.ММ.ГГГГ) — с неё считаются индексы
 )
 
 @Serializable

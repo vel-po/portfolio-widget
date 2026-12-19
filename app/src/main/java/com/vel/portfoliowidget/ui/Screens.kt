@@ -677,6 +677,13 @@ fun SettingsScreen(data: AppData, actions: Actions) {
             } + ". Когда меняете количество акций или наличные, это считается пополнением, а не доходом.",
             fontSize = 12.sp, color = Gray,
         )
+        Text("За всё время: IBKR → Портфель → Результаты → «С открытия» (Since inception). Впишите оттуда:", fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        NumberField("Доходность с открытия счёта, %", st.incepRet?.let(::trimNum) ?: "") { v -> set { it.copy(incepRet = Fmt.num(v)) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f)) { OutlinedTextField(st.incepAsOf, { v -> set { it.copy(incepAsOf = v) } }, label = { Text("На дату (ДД.ММ.ГГГГ)") }, singleLine = true) }
+            Box(Modifier.weight(1f)) { OutlinedTextField(st.incepStart, { v -> set { it.copy(incepStart = v) } }, label = { Text("Счёт открыт (ДД.ММ.ГГГГ)") }, singleLine = true) }
+        }
+        Text("Дальше цифра меняется сама вместе с ценами. Пока поля пустые, «всё время» считается с 17.12.2025.", fontSize = 12.sp, color = Gray)
         Text("Сравнивать портфель с:", fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("^GSPC" to "S&P 500", "^IXIC" to "Nasdaq", "URTH" to "MSCI World").forEach { (sym, label) ->
