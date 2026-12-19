@@ -78,10 +78,12 @@ object Engine {
         val todo = d.properties.filter { fresh || it.found == null && it.error == null }
         if (todo.isEmpty()) return
         val pbk = if (fresh || d.pbk.isEmpty()) runCatching { com.vel.portfoliowidget.net.Estate.pbk() }.getOrNull()?.takeIf { it.isNotEmpty() } else null
+        val rub = if (d.properties.any { it.currency == "RUB" } && (fresh || d.rubPerEur == null)) com.vel.portfoliowidget.net.Estate.rubPerEur() else null
         val upd = todo.associate { it.id to runCatching { com.vel.portfoliowidget.net.Estate.refresh(it) }.getOrElse { e -> it.copy(error = "Нет связи: ${e.message}") } }
         Store.update(ctx) { cur ->
             cur.copy(
-                properties = cur.properties.map { p -> upd[p.id]?.let { u -> u.copy(name = p.name, address = p.address, purchasePrice = p.purchasePrice, purchaseDate = p.purchaseDate, manualValue = p.manualValue, share = p.share, mortgage = p.mortgage) } ?: p },
+                properties = cur.properties.map { p -> upd[p.id]?.let { u -> u.copy(name = p.name, address = p.address, purchasePrice = p.purchasePrice, purchaseDate = p.purchaseDate, manualValue = p.manualValue, share = p.share, mortgage = p.mortgage, currency = p.currency, area = p.area, rooms = p.rooms, ppm = p.ppm, ppmNote = p.ppmNote) } ?: p },
+                rubPerEur = rub ?: cur.rubPerEur,
                 pbk = pbk ?: cur.pbk,
                 lastPropFetchDay = if (fresh) today else cur.lastPropFetchDay,
             )

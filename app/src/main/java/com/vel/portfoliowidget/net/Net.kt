@@ -19,12 +19,13 @@ object Http {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
-    fun get(url: String): String {
+    fun get(url: String, ua: String = UA, lang: String? = null): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
         c.readTimeout = 15_000
-        c.setRequestProperty("User-Agent", UA)
+        c.setRequestProperty("User-Agent", ua)
         c.setRequestProperty("Accept", "*/*")
+        lang?.let { c.setRequestProperty("Accept-Language", it) }
         try {
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream

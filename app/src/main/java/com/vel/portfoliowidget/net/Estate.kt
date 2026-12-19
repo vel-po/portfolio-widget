@@ -19,7 +19,8 @@ object Estate {
     /** Найти адрес и обновить данные объекта. */
     fun refresh(p: Property): Property {
         var x = p.copy(error = null)
-        val nl = runCatching { pdok(p.address) }.getOrNull()
+        val cyr = p.address.any { it in '\u0400'..'\u04FF' } || p.currency == "RUB"
+        val nl = if (cyr) null else runCatching { pdok(p.address) }.getOrNull()
         if (nl != null) {
             val ll = nl.optString("centroide_ll").removePrefix("POINT(").removeSuffix(")").trim().split(' ')
             x = x.copy(
@@ -39,18 +40,57 @@ object Estate {
                 x = x.copy(error = "WOZ не загрузилась — впишите цену покупки или свою оценку")
             return x
         }
-        val osm = runCatching { nominatim(p.address) }.getOrNull()
+        val osm = geocodeWorld(p.address)
+        val noPrice = x.manualValue == null && x.purchasePrice == null && (x.ppm.isEmpty() || x.area == null)
         return if (osm != null) {
-            val a = osm.optJSONObject("address")
             x.copy(
-                found = osm.optString("display_name"),
-                lat = osm.optString("lat").toDoubleOrNull(), lon = osm.optString("lon").toDoubleOrNull(),
-                city = a?.let { it.optString("city").ifBlank { it.optString("town") }.ifBlank { it.optString("village") } }?.ifBlank { null },
-                country = a?.optString("country")?.ifBlank { null },
-                error = if (x.manualValue == null && x.purchasePrice == null) "Для этой страны цену впишите сами" else null,
+                found = osm.name, lat = osm.lat, lon = osm.lon, city = osm.city, country = osm.country,
+                error = if (noPrice) "Цену найдите кнопкой «Цена по объявлениям» или впишите сами" else null,
             )
-        } else x.copy(error = "Адрес не найден — проверьте написание")
+        } else x.copy(
+            found = null, country = if (cyr) "Россия" else null,
+            error = "Адрес на карте не найден — цену это не мешает искать по объявлениям" + if (noPrice) "" else "",
+        ).let { if (it.found == null) it.copy(found = p.address) else it }
     }
+
+    data class Geo(val name: String, val lat: Double?, val lon: Double?, val city: String?, val country: String?)
+
+    /** Убрать номер квартиры, подъезд, этаж — геокодеры ищут дом, а не квартиру. */
+    fun cleanAddress(a: String): String = a
+        .replace(Regex("(?iu),?\\s*(кв\\.?|квартира|apt\\.?|подъезд|под\\.|этаж|эт\\.)\\s*\\d+[а-яa-z]?"), "")
+        .replace(Regex("\\s+"), " ").trim().trim(',')
+
+    private fun geocodeWorld(address: String): Geo? {
+        val q0 = cleanAddress(address)
+        val variants = linkedSetOf(q0, q0.replace(Regex("(?iu)(^|[\\s,])(ул\\.?|улица|д\\.|дом|г\\.|город|пр-т|проспект)\\s*"), "$1").trim())
+        for (q in variants) {
+            runCatching { nominatim(q) }.getOrNull()?.let { o ->
+                val a = o.optJSONObject("address")
+                return Geo(
+                    o.optString("display_name"), o.optString("lat").toDoubleOrNull(), o.optString("lon").toDoubleOrNull(),
+                    a?.let { it.optString("city").ifBlank { it.optString("town") }.ifBlank { it.optString("village") } }?.ifBlank { null },
+                    a?.optString("country")?.ifBlank { null },
+                )
+            }
+            runCatching { photon(q) }.getOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private fun photon(q: String): Geo? {
+        val f = JSONObject(Http.get("https://photon.komoot.io/api/?limit=1&q=${Http.enc(q)}")).getJSONArray("features")
+        if (f.length() == 0) return null
+        val o = f.getJSONObject(0)
+        val c = o.getJSONObject("geometry").getJSONArray("coordinates")
+        val pr = o.getJSONObject("properties")
+        val name = listOf("street", "housenumber", "city", "country").mapNotNull { pr.optString(it).ifBlank { null } }.joinToString(", ")
+        return Geo(name, c.optDouble(1), c.optDouble(0), pr.optString("city").ifBlank { null }, pr.optString("country").ifBlank { null })
+    }
+
+    /** Курс ЦБ РФ: сколько рублей стоит 1 евро. */
+    fun rubPerEur(): Double? = runCatching {
+        JSONObject(Http.get("https://www.cbr-xml-daily.ru/daily_json.js")).getJSONObject("Valute").getJSONObject("EUR").getDouble("Value")
+    }.getOrNull()
 
     private fun pdok(q: String): JSONObject? {
         val url = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?fq=type:adres&rows=1&q=${Http.enc(q)}"
@@ -59,7 +99,7 @@ object Estate {
     }
 
     private fun nominatim(q: String): JSONObject? {
-        val arr = JSONArray(Http.get("https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&q=${Http.enc(q)}"))
+        val arr = JSONArray(Http.get("https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&q=${Http.enc(q)}", ua = "PortfolioVel/1.0 (Android app; personal use)", lang = "ru"))
         return if (arr.length() > 0) arr.getJSONObject(0) else null
     }
 
@@ -126,6 +166,8 @@ object Estate {
     /** Оценка стоимости сейчас и откуда она. */
     fun estimate(p: Property, pbk: List<Point>): Pair<Double, String>? {
         p.manualValue?.let { return it to "ваша оценка" }
+        val ppm = p.ppm.lastOrNull()
+        if (ppm != null && p.area != null) return ppm.c * p.area to ("цена м² по объявлениям" + (p.ppmNote?.let { " ($it)" } ?: ""))
         val nl = p.country == "Нидерланды" && pbk.isNotEmpty()
         val last = pbk.lastOrNull()
         p.woz.lastOrNull()?.let { w ->

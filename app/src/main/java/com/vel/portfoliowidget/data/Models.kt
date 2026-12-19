@@ -187,6 +187,7 @@ data class AppData(
     val properties: List<Property> = emptyList(),         // недвижимость
     val pbk: List<Point> = emptyList(),                   // индекс цен на жильё в Нидерландах (CBS), по месяцам
     val lastPropFetchDay: String? = null,
+    val rubPerEur: Double? = null,                        // курс ЦБ РФ: рублей за 1 евро
 )
 
 /** Объект недвижимости. Цена ищется сама (Нидерланды: WOZ + индекс цен CBS), можно вписать свою. */
@@ -210,10 +211,15 @@ data class Property(
     val woz: List<Point> = emptyList(),      // WOZ по годам (t = 1 января года оценки)
     val regionAvg: List<Point> = emptyList(),// средняя цена продажи в общине по годам
     val error: String? = null,
+    val currency: String = "EUR",            // EUR или RUB
+    val area: Double? = null,                // площадь, м²
+    val rooms: Int? = null,
+    val ppm: List<Point> = emptyList(),      // цена за м² по объявлениям — история замеров
+    val ppmNote: String? = null,             // откуда последний замер
 )
 
 object Defaults {
-    const val VERSION = 7
+    const val VERSION = 8
 
     /** Покрытый колл из IBKR (11.12.2026): продано 2 контракта NU 19.03.2027 CALL 16 по $0,30. */
     val NU_CC = OptionPos(
@@ -275,7 +281,12 @@ object Defaults {
             deposits = fresh.deposits, firstDeposit = fresh.firstDeposit,
         ) else d.settings
         val st7 = if (d.defaultsVersion < 7) st.copy(incepRet = fresh.incepRet, incepAsOf = fresh.incepAsOf) else st
-        return d.copy(stocks = stocks, options = options, settings = st7, defaultsVersion = VERSION)
+        // v8: поиск адресов в России стал лучше — повторить поиск для ненайденных объектов
+        val props = if (d.defaultsVersion < 8) d.properties.map { p ->
+            if (p.lat == null) p.copy(found = null, error = null,
+                currency = if (p.address.any { it in '\u0400'..'\u04FF' }) "RUB" else p.currency) else p
+        } else d.properties
+        return d.copy(stocks = stocks, options = options, settings = st7, properties = props, defaultsVersion = VERSION)
     }
 
     // Справедливые цены посчитаны 4 декабря 2026: прогноз прибыли × обычный множитель с запасом.

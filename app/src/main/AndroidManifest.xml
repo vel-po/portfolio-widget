@@ -22,6 +22,7 @@
         android:supportsRtl="false"
         android:theme="@style/Theme.PW">
 
+        <activity android:name=".ui.PriceBrowserActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

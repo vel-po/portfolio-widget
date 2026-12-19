@@ -41,11 +41,18 @@ import com.vel.portfoliowidget.net.Estate
 import java.util.Locale
 
 private fun eur(v: Double) = "€" + String.format(Locale.GERMANY, "%,.0f", v)
+private fun money(v: Double, cur: String) = if (cur == "RUB") String.format(Locale.GERMANY, "%,.0f", v) + " ₽" else eur(v)
+
+/** Сумма в евро: рубли — по курсу ЦБ РФ. */
+private fun toEurP(v: Double, p: Property, data: AppData): Double? =
+    if (p.currency == "RUB") data.rubPerEur?.let { v / it } else v
 private fun pct(v: Double) = String.format(Locale.US, "%+.1f%%", v)
 
 /** Ваша часть: стоимость × доля − ипотека. */
 private fun equity(p: Property, data: AppData): Double? =
     Estate.estimate(p, data.pbk)?.first?.let { it * p.share / 100 - (p.mortgage ?: 0.0) }
+
+private fun equityEur(p: Property, data: AppData): Double? = equity(p, data)?.let { toEurP(it, p, data) }
 
 @Composable
 fun RealEstateScreen(data: AppData) {
@@ -55,7 +62,7 @@ fun RealEstateScreen(data: AppData) {
     val hide = data.settings.hideAmounts
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item {
-            val total = data.properties.mapNotNull { equity(it, data) }.sum()
+            val total = data.properties.mapNotNull { equityEur(it, data) }.sum()
             val port = calcPortfolio(data, true).value
             ProCard("Недвижимость") {
                 if (data.properties.isEmpty()) {
@@ -67,7 +74,7 @@ fun RealEstateScreen(data: AppData) {
                     )
                 } else {
                     Text(if (hide) "•••" else eur(total), fontSize = 26.sp, fontWeight = FontWeight.Bold, fontFamily = Pro.Mono)
-                    Text("ваша доля за вычетом ипотеки", fontSize = 11.sp, color = Pro.Sub)
+                    Text("ваша доля за вычетом ипотеки" + (data.rubPerEur?.takeIf { data.properties.any { p -> p.currency == "RUB" } }?.let { ", рубли по курсу ЦБ ${String.format(Locale.US, "%.2f", it)} ₽/€" } ?: ""), fontSize = 11.sp, color = Pro.Sub)
                     Spacer(Modifier.height(6.dp))
                     Text("Капитал всего (акции + недвижимость): " + if (hide) "•••" else eur(total + port), fontSize = 13.sp)
                     val (m, y) = Estate.market(data.pbk)
@@ -106,22 +113,36 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
         Spacer(Modifier.height(6.dp))
         when {
             est != null -> {
-                Text(if (hide) "•••" else eur(est.first), fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFamily = Pro.Mono)
+                Text(if (hide) "•••" else money(est.first, p.currency), fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFamily = Pro.Mono)
                 Text("оценка: ${est.second}", fontSize = 11.sp, color = Pro.Sub)
                 p.purchasePrice?.let { buy ->
                     val diff = est.first - buy
                     Text(
-                        (if (hide) "" else (if (diff >= 0) "+" else "−") + eur(kotlin.math.abs(diff)) + "  ") + pct((est.first / buy - 1) * 100) + " к цене покупки",
+                        (if (hide) "" else (if (diff >= 0) "+" else "−") + money(kotlin.math.abs(diff), p.currency) + "  ") + pct((est.first / buy - 1) * 100) + " к цене покупки",
                         fontSize = 13.sp, color = if (diff >= 0) Pro.Up else Pro.Down, fontWeight = FontWeight.SemiBold,
                     )
                 }
                 if (p.share != 100.0 || p.mortgage != null) equity(p, data)?.let {
-                    Text("Ваша часть: " + (if (hide) "•••" else eur(it)) + " (доля ${trimNum(p.share)}%" + (p.mortgage?.let { m -> ", ипотека " + (if (hide) "•••" else eur(m)) } ?: "") + ")", fontSize = 12.sp)
+                    Text("Ваша часть: " + (if (hide) "•••" else money(it, p.currency)) + " (доля ${trimNum(p.share)}%" + (p.mortgage?.let { m -> ", ипотека " + (if (hide) "•••" else money(m, p.currency)) } ?: "") + ")", fontSize = 12.sp)
                 }
             }
-            p.found == null && p.error == null -> Text("Ищу адрес и цену…", fontSize = 13.sp, color = Pro.Sub)
+            p.found == null && p.error == null -> Text("Ищу адрес…", fontSize = 13.sp, color = Pro.Sub)
         }
         p.error?.let { Text(it, fontSize = 12.sp, color = Pro.Warn) }
+        if (p.currency == "RUB" && !hide) est?.let { e -> toEurP(e.first, p, data)?.let { Text("≈ " + eur(it), fontSize = 12.sp, color = Pro.Sub) } }
+        if (p.ppm.isNotEmpty()) {
+            val l = p.ppm.last()
+            Spacer(Modifier.height(6.dp))
+            Text("Цена м² по объявлениям: ${money(l.c, p.currency)}" + (p.area?.let { " × ${trimNum(it)} м²" } ?: " — впишите площадь"), fontSize = 12.sp)
+            if (p.ppm.size >= 2) {
+                val prev = p.ppm[p.ppm.size - 2]; val first = p.ppm.first()
+                Text(
+                    "С прошлого замера: ${pct((l.c / prev.c - 1) * 100)} · с первого (${java.text.SimpleDateFormat("dd.MM.yy", Locale.US).format(java.util.Date(first.t))}): ${pct((l.c / first.c - 1) * 100)}",
+                    fontSize = 12.sp, color = if (l.c >= prev.c) Pro.Up else Pro.Down,
+                )
+                Sparkline(p.ppm.map { it.c }, Pro.Accent, Modifier.fillMaxWidth().height(36.dp))
+            }
+        }
         if (p.woz.size >= 2) {
             Spacer(Modifier.height(6.dp))
             val first = p.woz.first(); val last = p.woz.last()
@@ -144,6 +165,29 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
             Text("Индекс цен на жильё NL, 2 года:", fontSize = 11.sp, color = Pro.Sub, modifier = Modifier.padding(top = 6.dp))
             Sparkline(data.pbk.takeLast(24).map { it.c }, Pro.Up, Modifier.fillMaxWidth().height(36.dp))
         }
+        if (p.country != "Нидерланды") {
+            var pick by remember { mutableStateOf(false) }
+            OutlinedButton(onClick = { pick = true }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text("₽ Цена по объявлениям (Авито, ЦИАН, Домклик)") }
+            if (pick) AlertDialog(
+                onDismissRequest = { pick = false },
+                title = { Text("Где искать цену") },
+                text = {
+                    Column {
+                        Text("Откроется сайт. Найдите квартиры в вашем доме или рядом, похожей площади, и нажмите «Взять цену со страницы» — приложение посчитает среднюю цену за м². Повторяйте раз в месяц — будет видно, как меняется цена.", fontSize = 12.sp)
+                        val q = Uri.encode(Estate.cleanAddress(p.address))
+                        listOf(
+                            "Авито" to "https://www.avito.ru/rossiya/kvartiry/prodam?q=$q",
+                            "ЦИАН" to "https://www.cian.ru/kupit-kvartiru/",
+                            "Домклик" to "https://domclick.ru/search?deal_type=sale&category=living&offer_type=flat",
+                            "Яндекс Недвижимость" to "https://realty.yandex.ru/",
+                        ).forEach { (name, url) ->
+                            TextButton(onClick = { pick = false; PriceBrowserActivity.open(ctx, p.id, url, name) }) { Text(name) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { pick = false }) { Text("Закрыть") } },
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
             OutlinedButton(onClick = onEdit) { Text("✎ Изменить") }
             if (p.lat != null && p.lon != null) OutlinedButton(onClick = {
@@ -164,6 +208,10 @@ private fun PropertyDialog(p: Property?, onDismiss: () -> Unit, onSave: (Propert
     var manual by remember { mutableStateOf(p?.manualValue?.let(::trimNum) ?: "") }
     var share by remember { mutableStateOf(p?.share?.let(::trimNum) ?: "100") }
     var mortgage by remember { mutableStateOf(p?.mortgage?.let(::trimNum) ?: "") }
+    var currency by remember { mutableStateOf(p?.currency ?: "EUR") }
+    var area by remember { mutableStateOf(p?.area?.let(::trimNum) ?: "") }
+    var rooms by remember { mutableStateOf(p?.rooms?.toString() ?: "") }
+    val cs = if (currency == "RUB") "₽" else "€"
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (p == null) "Новый объект" else "Изменить объект") },
@@ -171,12 +219,22 @@ private fun PropertyDialog(p: Property?, onDismiss: () -> Unit, onSave: (Propert
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Название (дом, квартира…)") }, singleLine = true)
                 OutlinedTextField(address, { address = it }, label = { Text("Адрес: улица дом, индекс, город") })
-                Text("Для Нидерландов хватит индекса и номера дома, например 5085 AA 12.", fontSize = 11.sp, color = Pro.Sub)
-                NumberField("Цена покупки, €", buy) { buy = it }
+                Text("Нидерланды: хватит индекса и номера дома (5085 AA 12). Россия: город, улица, дом — номер квартиры можно не писать.", fontSize = 11.sp, color = Pro.Sub)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Валюта: ", fontSize = 13.sp)
+                    listOf("EUR" to "€ евро", "RUB" to "₽ рубли").forEach { (k, l) ->
+                        TextButton(onClick = { currency = k }) { Text(l, color = if (currency == k) Pro.Accent else Pro.Sub) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.weight(1f)) { NumberField("Площадь, м²", area) { area = it } }
+                    Box(Modifier.weight(1f)) { NumberField("Комнат", rooms) { rooms = it } }
+                }
+                NumberField("Цена покупки, $cs", buy) { buy = it }
                 OutlinedTextField(date, { date = it }, label = { Text("Дата покупки (ДД.ММ.ГГГГ)") }, singleLine = true)
-                NumberField("Своя оценка, € (необязательно)", manual) { manual = it }
+                NumberField("Своя оценка, $cs (необязательно)", manual) { manual = it }
                 NumberField("Ваша доля, %", share) { share = it }
-                NumberField("Остаток ипотеки, € (необязательно)", mortgage) { mortgage = it }
+                NumberField("Остаток ипотеки, $cs (необязательно)", mortgage) { mortgage = it }
             }
         },
         confirmButton = {
@@ -187,6 +245,7 @@ private fun PropertyDialog(p: Property?, onDismiss: () -> Unit, onSave: (Propert
                     name = name.trim(), address = address.trim(),
                     purchasePrice = Fmt.num(buy), purchaseDate = date.trim(), manualValue = Fmt.num(manual),
                     share = Fmt.num(share)?.coerceIn(0.0, 100.0) ?: 100.0, mortgage = Fmt.num(mortgage),
+                    currency = currency, area = Fmt.num(area), rooms = rooms.trim().toIntOrNull(),
                 ).let { if (changedAddr) it.copy(found = null, error = null, woz = emptyList(), regionAvg = emptyList(), lat = null, lon = null) else it }
                 onSave(saved, false)
             }) { Text("Сохранить") }
