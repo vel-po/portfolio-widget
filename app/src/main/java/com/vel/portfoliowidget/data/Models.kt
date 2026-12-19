@@ -107,8 +107,8 @@ data class Settings(
     val myDdMax: Double? = -22.7,
     val deposits: Double = 12641.0,         // всего пополнено, € — для доходности за всё время
     val firstDeposit: String = "16.12.2025",
-    val incepRet: Double? = null,           // доходность «с открытия счёта» из IBKR, %
-    val incepAsOf: String = "",             // на какую дату эта цифра
+    val incepRet: Double? = 59.96,           // доходность «с открытия счёта» из IBKR, %
+    val incepAsOf: String = "18.12.2026",             // на какую дату эта цифра
     val incepStart: String = "",            // дата открытия счёта          // дата первого пополнения (ДД.ММ.ГГГГ) — с неё считаются индексы
 )
 
@@ -213,7 +213,7 @@ data class Property(
 )
 
 object Defaults {
-    const val VERSION = 6
+    const val VERSION = 7
 
     /** Покрытый колл из IBKR (11.12.2026): продано 2 контракта NU 19.03.2027 CALL 16 по $0,30. */
     val NU_CC = OptionPos(
@@ -274,7 +274,8 @@ object Defaults {
             myRetAsOf = fresh.myRetAsOf, myNavAsOf = fresh.myNavAsOf, myDdNow = fresh.myDdNow, myDdMax = fresh.myDdMax,
             deposits = fresh.deposits, firstDeposit = fresh.firstDeposit,
         ) else d.settings
-        return d.copy(stocks = stocks, options = options, settings = st, defaultsVersion = VERSION)
+        val st7 = if (d.defaultsVersion < 7) st.copy(incepRet = fresh.incepRet, incepAsOf = fresh.incepAsOf) else st
+        return d.copy(stocks = stocks, options = options, settings = st7, defaultsVersion = VERSION)
     }
 
     // Справедливые цены посчитаны 4 декабря 2026: прогноз прибыли × обычный множитель с запасом.
