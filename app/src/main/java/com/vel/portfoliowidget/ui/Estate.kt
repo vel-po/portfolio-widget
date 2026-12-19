@@ -151,6 +151,10 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
         Spacer(Modifier.height(6.dp))
         when {
             est != null -> {
+                p.purchasePrice?.let { b ->
+                    Text("Цена покупки: " + (if (hide) "•••" else money(b, p.currency)) + (p.purchaseDate.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""), fontSize = 13.sp)
+                }
+                Text("Примерная стоимость сейчас:", fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
                 Text(if (hide) "•••" else money(est.first, p.currency), fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFamily = Pro.Mono)
                 Text("оценка: ${est.second}", fontSize = 11.sp, color = Pro.Sub)
                 p.purchasePrice?.let { buy ->

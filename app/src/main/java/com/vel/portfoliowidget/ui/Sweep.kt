@@ -82,7 +82,7 @@ class SweepActivity : Activity() {
     private var sources: List<Pair<String, String>> = emptyList()
     private var i = 0
     private var token = 0
-    private val rows = mutableListOf<PriceBrowserActivity.Row>()
+    private val rows = mutableListOf<PriceBrowserActivity.Companion.Row>()
     private val report = linkedMapOf<String, String>()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -196,7 +196,7 @@ class SweepActivity : Activity() {
             Triple("ваша улица", rows.filter { r -> streetKey?.let { r.text.contains(it) } == true }, 3),
             Triple("район/город", rows.toList(), 3),
         )
-        fun similar(l: List<PriceBrowserActivity.Row>) = PriceBrowserActivity.pick(l.map { Triple(it.ppm, it.area, it.rooms) }, prop.area, prop.rooms).first.size
+        fun similar(l: List<PriceBrowserActivity.Companion.Row>) = PriceBrowserActivity.pick(l.map { Triple(it.ppm, it.area, it.rooms) }, prop.area, prop.rooms).first.size
         val (level, base, _) = tiers.firstOrNull { (_, l, min) -> similar(l) >= min } ?: tiers.last()
         val (picked, how0) = PriceBrowserActivity.pick(base.map { Triple(it.ppm, it.area, it.rooms) }, prop.area, prop.rooms)
         val how = "$level, $how0"
