@@ -20,7 +20,8 @@ object Estate {
     fun refresh(p: Property): Property {
         var x = p.copy(error = null)
         val cyr = p.address.any { it in '\u0400'..'\u04FF' } || p.currency == "RUB"
-        val nl = if (cyr) null else runCatching { pdok(p.address) }.getOrNull()
+        val cc = p.countryCode.uppercase()
+        val nl = if (cc == "NL" || (cc.isEmpty() && !cyr)) runCatching { pdok(p.address) }.getOrNull() else null
         if (nl != null) {
             val ll = nl.optString("centroide_ll").removePrefix("POINT(").removeSuffix(")").trim().split(' ')
             x = x.copy(
@@ -40,7 +41,7 @@ object Estate {
                 x = x.copy(error = "WOZ не загрузилась — впишите цену покупки или свою оценку")
             return x
         }
-        val osm = geocodeWorld(p.address)
+        val osm = geocodeWorld(p.address, cc)
         val noPrice = x.manualValue == null && x.purchasePrice == null && (x.ppm.isEmpty() || x.area == null)
         return if (osm != null) {
             x.copy(
@@ -48,7 +49,7 @@ object Estate {
                 error = if (noPrice) "Цену найдите кнопкой «Цена по объявлениям» или впишите сами" else null,
             )
         } else x.copy(
-            found = null, country = if (cyr) "Россия" else null,
+            found = null, country = COUNTRIES[cc] ?: if (cyr) "Россия" else null,
             error = "Адрес на карте не найден — цену это не мешает искать по объявлениям" + if (noPrice) "" else "",
         ).let { if (it.found == null) it.copy(found = p.address) else it }
     }
@@ -60,19 +61,21 @@ object Estate {
         .replace(Regex("(?iu),?\\s*(кв\\.?|квартира|apt\\.?|подъезд|под\\.|этаж|эт\\.)\\s*\\d+[а-яa-z]?"), "")
         .replace(Regex("\\s+"), " ").trim().trim(',')
 
-    private fun geocodeWorld(address: String): Geo? {
+    val COUNTRIES = linkedMapOf("NL" to "Нидерланды", "RU" to "Россия", "UA" to "Украина", "PL" to "Польша", "DE" to "Германия", "ES" to "Испания")
+
+    private fun geocodeWorld(address: String, cc: String): Geo? {
         val q0 = cleanAddress(address)
         val variants = linkedSetOf(q0, q0.replace(Regex("(?iu)(^|[\\s,])(ул\\.?|улица|д\\.|дом|г\\.|город|пр-т|проспект)\\s*"), "$1").trim())
         for (q in variants) {
-            runCatching { nominatim(q) }.getOrNull()?.let { o ->
+            runCatching { nominatim(q, cc) }.getOrNull()?.let { o ->
                 val a = o.optJSONObject("address")
                 return Geo(
                     o.optString("display_name"), o.optString("lat").toDoubleOrNull(), o.optString("lon").toDoubleOrNull(),
                     a?.let { it.optString("city").ifBlank { it.optString("town") }.ifBlank { it.optString("village") } }?.ifBlank { null },
-                    a?.optString("country")?.ifBlank { null },
+                    COUNTRIES[cc] ?: a?.optString("country")?.ifBlank { null },
                 )
             }
-            runCatching { photon(q) }.getOrNull()?.let { return it }
+            runCatching { photon(if (cc.isNotEmpty()) "$q, ${COUNTRIES[cc] ?: ""}" else q) }.getOrNull()?.let { g -> return COUNTRIES[cc]?.let { g.copy(country = it) } ?: g }
         }
         return null
     }
@@ -98,8 +101,9 @@ object Estate {
         return if (docs.length() > 0) docs.getJSONObject(0) else null
     }
 
-    private fun nominatim(q: String): JSONObject? {
-        val arr = JSONArray(Http.get("https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&q=${Http.enc(q)}", ua = "PortfolioVel/1.0 (Android app; personal use)", lang = "ru"))
+    private fun nominatim(q: String, cc: String = ""): JSONObject? {
+        val cf = if (cc.isNotEmpty()) "&countrycodes=${cc.lowercase()}" else ""
+        val arr = JSONArray(Http.get("https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1$cf&q=${Http.enc(q)}", ua = "PortfolioVel/1.0 (Android app; personal use)", lang = "ru"))
         return if (arr.length() > 0) arr.getJSONObject(0) else null
     }
 

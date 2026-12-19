@@ -41,7 +41,7 @@ class PriceBrowserActivity : Activity() {
          */
         private const val JS = """(function(){
           var out=[], used=new Set();
-          var re=/(\d[\d \u00a0\u202f]{2,})\s*(?:₽|руб\.?)\s*(?:\/|за)\s*м/;
+          var re=/(\d[\d \u00a0\u202f]{2,})\s*(?:₽|руб\.?|грн\.?|\$|€|USD|EUR)\s*(?:\/|за)\s*(?:1\s*)?(?:м|кв)/;
           var els=document.querySelectorAll('body *');
           for(var i=0;i<els.length;i++){
             var el=els[i]; if(el.children.length>2) continue;
@@ -52,7 +52,7 @@ class PriceBrowserActivity : Activity() {
             for(var k=0;k<10&&card.parentElement;k++){
               card=card.parentElement; var ct=(card.innerText||'');
               if(ct.length>2500) break;
-              var clean=ct.replace(/(₽|руб\.?)\s*(\/|за)\s*м²?/g,' ');
+              var clean=ct.replace(/(₽|руб\.?|грн\.?|\$|€|USD|EUR)\s*(\/|за)\s*(1\s*)?(м²?|кв\.?\s*м)/g,' ');
               var am=clean.match(/(\d{1,3}(?:[.,]\d{1,2})?)\s*м²/);
               if(am){ area=parseFloat(am[1].replace(',','.'));
                 var rm=clean.match(/(\d)\s*-?\s*к(?:омн|\.|\s)/i); rooms=rm?parseInt(rm[1]):(/студи/i.test(clean)?0:null);
@@ -135,7 +135,7 @@ class PriceBrowserActivity : Activity() {
                         if (p.id != id) p else p.copy(ppm = p.ppm + Point(System.currentTimeMillis(), median), ppmNote = note, error = null)
                     })
                 }
-                Toast.makeText(this, "Сохранено: " + String.format(Locale.GERMANY, "%,.0f", median) + " ₽ за м² (по ${nums.size} объявлениям)", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Сохранено: " + String.format(Locale.GERMANY, "%,.0f", median) + " за м² (по ${nums.size} объявлениям)", Toast.LENGTH_LONG).show()
                 finish()
             }
         }

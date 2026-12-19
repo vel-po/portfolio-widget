@@ -211,7 +211,8 @@ data class Property(
     val woz: List<Point> = emptyList(),      // WOZ по годам (t = 1 января года оценки)
     val regionAvg: List<Point> = emptyList(),// средняя цена продажи в общине по годам
     val error: String? = null,
-    val currency: String = "EUR",            // EUR или RUB
+    val currency: String = "EUR",            // EUR, RUB или USD
+    val countryCode: String = "",            // NL, RU, UA, … — для точного поиска; пусто = определить по адресу
     val area: Double? = null,                // площадь, м²
     val rooms: Int? = null,
     val ppm: List<Point> = emptyList(),      // цена за м² по объявлениям — история замеров

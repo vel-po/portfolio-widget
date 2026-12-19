@@ -41,11 +41,19 @@ import com.vel.portfoliowidget.net.Estate
 import java.util.Locale
 
 private fun eur(v: Double) = "€" + String.format(Locale.GERMANY, "%,.0f", v)
-private fun money(v: Double, cur: String) = if (cur == "RUB") String.format(Locale.GERMANY, "%,.0f", v) + " ₽" else eur(v)
+private fun money(v: Double, cur: String) = when (cur) {
+    "RUB" -> String.format(Locale.GERMANY, "%,.0f", v) + " ₽"
+    "USD" -> "$" + String.format(Locale.US, "%,.0f", v)
+    else -> eur(v)
+}
 
 /** Сумма в евро: рубли — по курсу ЦБ РФ. */
 private fun toEurP(v: Double, p: Property, data: AppData): Double? =
-    if (p.currency == "RUB") data.rubPerEur?.let { v / it } else v
+    when (p.currency) {
+        "RUB" -> data.rubPerEur?.let { v / it }
+        "USD" -> data.quotes["EURUSD=X"]?.price?.let { v / it }
+        else -> v
+    }
 private fun pct(v: Double) = String.format(Locale.US, "%+.1f%%", v)
 
 /** Ваша часть: стоимость × доля − ипотека. */
@@ -101,6 +109,33 @@ fun RealEstateScreen(data: AppData) {
     }
 }
 
+/** Сайты объявлений для страны объекта, с подставленным адресом, комнатами и площадью. */
+private fun sitesFor(p: Property): List<Pair<String, String>> {
+    val addr = Estate.cleanAddress(p.address)
+    val cc = p.countryCode.ifEmpty { if (p.currency == "RUB" || p.country == "Россия") "RU" else if (p.country == "Украина") "UA" else "" }
+    return when (cc) {
+        "RU" -> {
+            val rq = when (p.rooms) { null -> ""; 0 -> "студия "; else -> "${p.rooms}-к. квартира " }
+            val cianRooms = p.rooms?.let { if (it == 0) "&room9=1" else "&room${it.coerceAtMost(6)}=1" } ?: ""
+            val cianArea = p.area?.let { "&minarea=${(it * 0.8).toInt()}&maxarea=${(it * 1.2).toInt() + 1}" } ?: ""
+            listOf(
+                "Авито" to "https://www.avito.ru/rossiya/kvartiry/prodam?q=" + Uri.encode(rq + addr),
+                "ЦИАН" to "https://www.cian.ru/cat.php?deal_type=sale&engine_version=2&offer_type=flat$cianRooms$cianArea",
+                "Домклик" to "https://domclick.ru/search?deal_type=sale&category=living&offer_type=flat",
+                "Яндекс Недвижимость" to "https://realty.yandex.ru/",
+            )
+        }
+        "UA" -> listOf(
+            "DOM.RIA" to "https://dom.ria.com/uk/prodazha-kvartir/",
+            "OLX" to "https://www.olx.ua/uk/nedvizhimost/kvartiry/prodazha-kvartir/?q=" + Uri.encode(addr),
+        )
+        "PL" -> listOf("Otodom" to "https://www.otodom.pl/pl/wyniki/sprzedaz/mieszkanie/cala-polska", "OLX" to "https://www.olx.pl/nieruchomosci/mieszkania/sprzedaz/?q=" + Uri.encode(addr))
+        "DE" -> listOf("ImmoScout24" to "https://www.immobilienscout24.de/", "Kleinanzeigen" to "https://www.kleinanzeigen.de/s-wohnung-kaufen/" + Uri.encode(addr) + "/k0c196")
+        "ES" -> listOf("Idealista" to "https://www.idealista.com/", "Fotocasa" to "https://www.fotocasa.es/")
+        else -> emptyList()
+    }
+}
+
 @Composable
 private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -> Unit) {
     val ctx = LocalContext.current
@@ -132,7 +167,7 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
             p.found == null && p.error == null -> Text("Ищу адрес…", fontSize = 13.sp, color = Pro.Sub)
         }
         p.error?.let { Text(it, fontSize = 12.sp, color = Pro.Warn) }
-        if (p.currency == "RUB" && !hide) est?.let { e -> toEurP(e.first, p, data)?.let { Text("≈ " + eur(it), fontSize = 12.sp, color = Pro.Sub) } }
+        if (p.currency != "EUR" && !hide) est?.let { e -> toEurP(e.first, p, data)?.let { Text("≈ " + eur(it), fontSize = 12.sp, color = Pro.Sub) } }
         if (p.ppm.isNotEmpty()) {
             val l = p.ppm.last()
             Spacer(Modifier.height(6.dp))
@@ -168,26 +203,20 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
             Text("Индекс цен на жильё NL, 2 года:", fontSize = 11.sp, color = Pro.Sub, modifier = Modifier.padding(top = 6.dp))
             Sparkline(data.pbk.takeLast(24).map { it.c }, Pro.Up, Modifier.fillMaxWidth().height(36.dp))
         }
-        if (p.country != "Нидерланды") {
+        if (p.country != "Нидерланды" && p.countryCode != "NL") {
             var pick by remember { mutableStateOf(false) }
-            OutlinedButton(onClick = { pick = true }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text("₽ Цена по объявлениям (Авито, ЦИАН, Домклик)") }
+            val sites = sitesFor(p)
+            if (sites.isNotEmpty()) OutlinedButton(onClick = { pick = true }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Text("Цена по объявлениям (" + sites.joinToString(", ") { it.first } + ")")
+            }
             if (pick) AlertDialog(
                 onDismissRequest = { pick = false },
                 title = { Text("Где искать цену") },
                 text = {
                     Column {
                         Text("Откроется сайт. Найдите квартиры в вашем доме или рядом, похожей площади, и нажмите «Взять цену со страницы» — приложение посчитает среднюю цену за м². Повторяйте раз в месяц — будет видно, как меняется цена.", fontSize = 12.sp)
-                        val rq = when (p.rooms) { null -> ""; 0 -> "студия "; else -> "${p.rooms}-к. квартира " }
-                        val q = Uri.encode(rq + Estate.cleanAddress(p.address))
-                        val cianRooms = p.rooms?.let { if (it == 0) "&room9=1" else "&room${it.coerceAtMost(6)}=1" } ?: ""
-                        val cianArea = p.area?.let { "&minarea=${(it * 0.8).toInt()}&maxarea=${(it * 1.2).toInt() + 1}" } ?: ""
                         if (p.area == null || p.rooms == null) Text("Впишите площадь и комнаты в «✎ Изменить» — тогда цена считается только по похожим квартирам.", fontSize = 12.sp, color = Pro.Warn)
-                        listOf(
-                            "Авито" to "https://www.avito.ru/rossiya/kvartiry/prodam?q=$q",
-                            "ЦИАН" to "https://www.cian.ru/cat.php?deal_type=sale&engine_version=2&offer_type=flat$cianRooms$cianArea",
-                            "Домклик" to "https://domclick.ru/search?deal_type=sale&category=living&offer_type=flat",
-                            "Яндекс Недвижимость" to "https://realty.yandex.ru/",
-                        ).forEach { (name, url) ->
+                        sites.forEach { (name, url) ->
                             TextButton(onClick = { pick = false; PriceBrowserActivity.open(ctx, p.id, url, name, p.area, p.rooms) }) { Text(name) }
                         }
                     }
@@ -216,9 +245,10 @@ private fun PropertyDialog(p: Property?, onDismiss: () -> Unit, onSave: (Propert
     var share by remember { mutableStateOf(p?.share?.let(::trimNum) ?: "100") }
     var mortgage by remember { mutableStateOf(p?.mortgage?.let(::trimNum) ?: "") }
     var currency by remember { mutableStateOf(p?.currency ?: "EUR") }
+    var country by remember { mutableStateOf(p?.countryCode ?: "") }
     var area by remember { mutableStateOf(p?.area?.let(::trimNum) ?: "") }
     var rooms by remember { mutableStateOf(p?.rooms?.toString() ?: "") }
-    val cs = if (currency == "RUB") "₽" else "€"
+    val cs = when (currency) { "RUB" -> "₽"; "USD" -> "$"; else -> "€" }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (p == null) "Новый объект" else "Изменить объект") },
@@ -227,9 +257,18 @@ private fun PropertyDialog(p: Property?, onDismiss: () -> Unit, onSave: (Propert
                 OutlinedTextField(name, { name = it }, label = { Text("Название (дом, квартира…)") }, singleLine = true)
                 OutlinedTextField(address, { address = it }, label = { Text("Адрес: улица дом, индекс, город") })
                 Text("Нидерланды: хватит индекса и номера дома (5085 AA 12). Россия: город, улица, дом — номер квартиры можно не писать.", fontSize = 11.sp, color = Pro.Sub)
+                Text("Страна:", fontSize = 13.sp)
+                (Estate.COUNTRIES.entries.map { it.key to it.value } + ("" to "Другая")).chunked(3).forEach { rowItems -> Row {
+                    rowItems.forEach { (k, l) ->
+                        TextButton(onClick = {
+                            country = k
+                            currency = when (k) { "RU" -> "RUB"; "UA" -> "USD"; "" -> currency; else -> "EUR" }
+                        }) { Text(l, color = if (country == k) Pro.Accent else Pro.Sub) }
+                    }
+                } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Валюта: ", fontSize = 13.sp)
-                    listOf("EUR" to "€ евро", "RUB" to "₽ рубли").forEach { (k, l) ->
+                    listOf("EUR" to "€", "RUB" to "₽", "USD" to "$").forEach { (k, l) ->
                         TextButton(onClick = { currency = k }) { Text(l, color = if (currency == k) Pro.Accent else Pro.Sub) }
                     }
                 }
@@ -246,13 +285,13 @@ private fun PropertyDialog(p: Property?, onDismiss: () -> Unit, onSave: (Propert
         },
         confirmButton = {
             TextButton(enabled = address.isNotBlank(), onClick = {
-                val changedAddr = p == null || p.address != address.trim()
+                val changedAddr = p == null || p.address != address.trim() || p.countryCode != country
                 val base = p ?: Property(id = System.currentTimeMillis(), name = "", address = "")
                 val saved = base.copy(
                     name = name.trim(), address = address.trim(),
                     purchasePrice = Fmt.num(buy), purchaseDate = date.trim(), manualValue = Fmt.num(manual),
                     share = Fmt.num(share)?.coerceIn(0.0, 100.0) ?: 100.0, mortgage = Fmt.num(mortgage),
-                    currency = currency, area = Fmt.num(area), rooms = rooms.trim().toIntOrNull(),
+                    currency = currency, area = Fmt.num(area), rooms = rooms.trim().toIntOrNull(), countryCode = country,
                 ).let { if (changedAddr) it.copy(found = null, error = null, woz = emptyList(), regionAvg = emptyList(), lat = null, lon = null) else it }
                 onSave(saved, false)
             }) { Text("Сохранить") }
