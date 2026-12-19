@@ -138,7 +138,7 @@ fun AppRoot(openSymbol: String?, onSymbolShown: () -> Unit, actions: Actions) {
         val bg = remember(data.settings.appBgImage, data.settings.appBgStamp) {
             if (data.settings.appBgImage) ImageUtil.loadAppBackground(ctx) else null
         }
-        val tabs = listOf("Акции", "Цены", "Новости", "Опционы", "Журнал", "Настройки")
+        val tabs = listOf("Акции", "Цены", "Новости", "Опционы", "Недвижимость", "Журнал", "Настройки")
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             bg?.let {
                 androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -163,7 +163,8 @@ fun AppRoot(openSymbol: String?, onSymbolShown: () -> Unit, actions: Actions) {
                         1 -> PricesScreen(data) { detail = it }
                         2 -> NewsScreen(data)
                         3 -> OptionsScreen(data)
-                        4 -> LogScreen(data)
+                        4 -> RealEstateScreen(data)
+                        5 -> LogScreen(data)
                         else -> SettingsScreen(data, actions)
                     }
                 }
@@ -668,24 +669,14 @@ fun SettingsScreen(data: AppData, actions: Actions) {
         if (posOpen) PositionsDialog(data) { posOpen = false }
         NumberField("Наличные на счёте, €", trimNum(st.cashEur)) { v -> Fmt.num(v)?.let { n -> set { it.copy(cashEur = n) } } }
         SwitchRow("Скрыть суммы (показывать только состав)", st.hideAmounts) { v -> set { it.copy(hideAmounts = v) } }
-        Text("Моя доходность из IBKR (TWR, %): Portfolio → Performance", fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.weight(1f)) { NumberField("1 месяц", st.myRet1m?.let(::trimNum) ?: "") { v -> set { it.copy(myRet1m = Fmt.num(v)) } } }
-            Box(Modifier.weight(1f)) { NumberField("С нач. года", st.myRetYtd?.let(::trimNum) ?: "") { v -> set { it.copy(myRetYtd = Fmt.num(v)) } } }
-            Box(Modifier.weight(1f)) { NumberField("1 год", st.myRet1y?.let(::trimNum) ?: "") { v -> set { it.copy(myRet1y = Fmt.num(v)) } } }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.weight(1f)) { NumberField("Просадка сейчас, %", st.myDdNow?.let(::trimNum) ?: "") { v -> set { it.copy(myDdNow = Fmt.num(v)) } } }
-            Box(Modifier.weight(1f)) { NumberField("Худшая за год, %", st.myDdMax?.let(::trimNum) ?: "") { v -> set { it.copy(myDdMax = Fmt.num(v)) } } }
-        }
-        OutlinedTextField(st.myRetAsOf, { v -> set { it.copy(myRetAsOf = v) } }, label = { Text("По состоянию на") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        NumberField("Стоимость счёта в IBKR на эту дату, €", st.myNavAsOf?.let(::trimNum) ?: "") { v -> set { it.copy(myNavAsOf = Fmt.num(v)) } }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.weight(1f)) { NumberField("Всего пополнено, €", trimNum(st.deposits)) { v -> Fmt.num(v)?.let { n -> set { it.copy(deposits = n) } } } }
-            Box(Modifier.weight(1f)) {
-                OutlinedTextField(st.firstDeposit, { v -> set { it.copy(firstDeposit = v) } }, label = { Text("Первое пополнение (ДД.ММ.ГГГГ)") }, singleLine = true)
-            }
-        }
+        val tw = com.vel.portfoliowidget.data.Twr
+        Text(
+            "Доходность считается сама, как в IBKR (TWR): месяц " + listOf("1m", "ytd", "1y").joinToString(", ") { k ->
+                (when (k) { "1m" -> ""; "ytd" -> "с начала года "; else -> "год " }) +
+                    (tw.ret(data, k)?.let { String.format(java.util.Locale.US, "%+.1f%%", it) } ?: "…")
+            } + ". Когда меняете количество акций или наличные, это считается пополнением, а не доходом.",
+            fontSize = 12.sp, color = Gray,
+        )
         Text("Сравнивать портфель с:", fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("^GSPC" to "S&P 500", "^IXIC" to "Nasdaq", "URTH" to "MSCI World").forEach { (sym, label) ->

@@ -69,6 +69,25 @@ object Engine {
     }
 
     /** Полное обновление: котировки, раз в день цели аналитиков и даты отчётов, раз в час новости. */
+    /** Недвижимость: раз в день или сразу после добавления объекта. */
+    fun fetchEstate(ctx: Context) {
+        val d = Store.get(ctx)
+        if (d.properties.isEmpty()) return
+        val today = LocalDate.now().toString()
+        val fresh = d.lastPropFetchDay != today
+        val todo = d.properties.filter { fresh || it.found == null && it.error == null }
+        if (todo.isEmpty()) return
+        val pbk = if (fresh || d.pbk.isEmpty()) runCatching { com.vel.portfoliowidget.net.Estate.pbk() }.getOrNull()?.takeIf { it.isNotEmpty() } else null
+        val upd = todo.associate { it.id to runCatching { com.vel.portfoliowidget.net.Estate.refresh(it) }.getOrElse { e -> it.copy(error = "Нет связи: ${e.message}") } }
+        Store.update(ctx) { cur ->
+            cur.copy(
+                properties = cur.properties.map { p -> upd[p.id]?.let { u -> u.copy(name = p.name, address = p.address, purchasePrice = p.purchasePrice, purchaseDate = p.purchaseDate, manualValue = p.manualValue, share = p.share, mortgage = p.mortgage) } ?: p },
+                pbk = pbk ?: cur.pbk,
+                lastPropFetchDay = if (fresh) today else cur.lastPropFetchDay,
+            )
+        }
+    }
+
     suspend fun fetch(ctx: Context) {
         Store.update(ctx) { Defaults.migrate(it) }
         fetchQuotes(ctx)
@@ -107,6 +126,7 @@ object Engine {
         }
         // Новости: раз в час.
         var news: List<NewsItem>? = null
+        fetchEstate(ctx)
         if (System.currentTimeMillis() - d.lastNewsFetch > 60 * 60 * 1000L) {
             news = fetchNews(d)
         }

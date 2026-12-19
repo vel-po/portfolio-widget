@@ -544,7 +544,7 @@ fun ProStocksScreen(data: AppData, actions: Actions, onOpen: (String) -> Unit, o
 // ================= Сравнение с рынком, дивиденды, валюты, целевые доли =================
 
 @Composable
-private fun ProCard(title: String, content: @Composable () -> Unit) {
+fun ProCard(title: String, content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(vertical = 6.dp)
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
@@ -598,19 +598,11 @@ fun liveMine(base: Double?, data: AppData): Double? {
 fun BenchmarkCard(data: AppData) {
     val st = data.settings
     var period by remember { mutableStateOf("1y") }
-    val since = runCatching {
-        val p = st.firstDeposit.trim().split('.', '-', '/')
-        if (p.size == 3 && p[0].length == 4) java.time.LocalDate.of(p[0].toInt(), p[1].toInt(), p[2].toInt())
-        else java.time.LocalDate.of(p[2].toInt(), p[1].toInt(), p[0].toInt())
-    }.getOrNull()
-    val allValue = calcPortfolio(data, true).value
-    val mine = when (period) {
-        "1m" -> liveMine(st.myRet1m, data); "ytd" -> liveMine(st.myRetYtd, data); "1y" -> liveMine(st.myRet1y, data)
-        else -> if (st.deposits > 0 && allValue > 0) (allValue / st.deposits - 1) * 100 else null
-    }
+    val since = com.vel.portfoliowidget.data.Twr.startDate(data)
+    val mine = com.vel.portfoliowidget.data.Twr.ret(data, period)
     fun allTime(sym: String): Double? {
         val h = data.history["all:$sym"] ?: return null
-        val from = since?.atStartOfDay(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: return null
+        val from = since.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         val base = priceAt(h, from) ?: return null
         return ((data.quotes[sym]?.price ?: h.last().c) / base - 1) * 100
     }
@@ -653,9 +645,8 @@ fun BenchmarkCard(data: AppData) {
             )
         }
         Text(
-            (if (period == "all") "За всё время: (стоимость портфеля − пополнения ${Fmt.money(st.deposits, "EUR")}) / пополнения. " +
-                (if (since == null) "Чтобы сравнить с индексами, укажите дату первого пополнения в ⚙ → «Мой портфель». " else "Индексы — с ${st.firstDeposit}. ")
-            else "Ваша доходность — TWR из IBKR в евро на ${st.myRetAsOf}, дальше пересчитывается по текущим ценам. Индексы — в долларах, по текущей цене. ") +
+            "Ваша доходность считается как в IBKR (TWR, в евро): история счёта из IBKR, дальше — по текущим ценам; " +
+                "покупки и пополнения доходностью не считаются. «Всё время» — с ${since.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"))}. Индексы — в долларах. " +
                 "*Средний частный инвестор в фонды акций — DALBAR, 2025 год: +17,16% при S&P 500 +17,88%.",
             fontSize = 10.sp, color = Pro.Sub,
         )
@@ -684,7 +675,7 @@ fun DrawdownCard(data: AppData) {
     val spx = drawdownLive(data.history["^GSPC"], data.quotes["^GSPC"]?.price)
     val ndx = drawdownLive(data.history["^IXIC"], data.quotes["^IXIC"]?.price)
     val rows = listOf(
-        Triple("Мой портфель", liveMine(st.myDdNow, data)?.coerceAtMost(0.0), st.myDdMax?.let { m -> minOf(m, liveMine(st.myDdNow, data) ?: m) }),
+        com.vel.portfoliowidget.data.Twr.drawdown(data).let { Triple("Мой портфель", it?.first, it?.second) },
         Triple("S&P 500", spx?.first, spx?.second),
         Triple("Nasdaq", ndx?.first, ndx?.second),
     )
@@ -711,7 +702,7 @@ fun DrawdownCard(data: AppData) {
             }
         }
         Text(
-            "Тёмная полоса — насколько ниже максимума сейчас, светлая — худшее падение за год. Ваши цифры — по IBKR на ${st.myRetAsOf}, меняются в ⚙ → «Мой портфель».",
+            "Тёмная полоса — насколько ниже максимума сейчас, светлая — худшее падение за год. Ваши цифры считаются как в IBKR и обновляются вместе с ценами.",
             fontSize = 10.sp, color = Pro.Sub,
         )
     }

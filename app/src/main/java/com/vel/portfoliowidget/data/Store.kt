@@ -30,7 +30,9 @@ object Store {
     @Synchronized
     fun update(ctx: Context, change: (AppData) -> AppData): AppData {
         val flow = ensure(ctx)
-        val next = change(flow.value)
+        val prev = flow.value
+        val changed = change(prev)
+        val next = runCatching { Twr.track(prev, changed) }.getOrElse { changed }
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY, json.encodeToString(AppData.serializer(), next)).apply()
         flow.value = next

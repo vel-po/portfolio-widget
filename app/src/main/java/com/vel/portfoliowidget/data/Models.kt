@@ -177,10 +177,40 @@ data class AppData(
     val history: Map<String, List<Point>> = emptyMap(),   // дневные цены за год — для сравнения с S&P 500
     val dividends: Map<String, List<Div>> = emptyMap(),   // выплаты за год на одну бумагу
     val lastHistoryDay: String? = null,
+    val twr: List<Point> = emptyList(),                   // индекс доходности (TWR), как в IBKR
+    val twrBaseIdx: Double? = null,
+    val twrBaseValue: Double? = null,
+    val twrSig: String = "",
+    val properties: List<Property> = emptyList(),         // недвижимость
+    val pbk: List<Point> = emptyList(),                   // индекс цен на жильё в Нидерландах (CBS), по месяцам
+    val lastPropFetchDay: String? = null,
+)
+
+/** Объект недвижимости. Цена ищется сама (Нидерланды: WOZ + индекс цен CBS), можно вписать свою. */
+@Serializable
+data class Property(
+    val id: Long,
+    val name: String,
+    val address: String,
+    val purchasePrice: Double? = null,
+    val purchaseDate: String = "",           // ДД.ММ.ГГГГ
+    val manualValue: Double? = null,         // своя оценка — если указана, считается главной
+    val share: Double = 100.0,               // ваша доля, %
+    val mortgage: Double? = null,            // остаток ипотеки, €
+    val found: String? = null,               // найденный адрес
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val city: String? = null,
+    val municipality: String? = null,
+    val municipalityCode: String? = null,
+    val country: String? = null,
+    val woz: List<Point> = emptyList(),      // WOZ по годам (t = 1 января года оценки)
+    val regionAvg: List<Point> = emptyList(),// средняя цена продажи в общине по годам
+    val error: String? = null,
 )
 
 object Defaults {
-    const val VERSION = 5
+    const val VERSION = 6
 
     /** Покрытый колл из IBKR (11.12.2026): продано 2 контракта NU 19.03.2027 CALL 16 по $0,30. */
     val NU_CC = OptionPos(
