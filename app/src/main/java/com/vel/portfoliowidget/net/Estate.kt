@@ -93,7 +93,9 @@ object Estate {
     /** Курс ЦБ РФ: сколько рублей стоит 1 евро. */
     fun rubPerEur(): Double? = runCatching {
         JSONObject(Http.get("https://www.cbr-xml-daily.ru/daily_json.js")).getJSONObject("Valute").getJSONObject("EUR").getDouble("Value")
-    }.getOrNull()
+    }.getOrNull() ?: runCatching {
+        JSONObject(Http.get("https://open.er-api.com/v6/latest/EUR")).getJSONObject("rates").getDouble("RUB")
+    }.getOrNull() ?: runCatching { Market.quote("EURRUB=X")?.price }.getOrNull()
 
     private fun pdok(q: String): JSONObject? {
         val url = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?fq=type:adres&rows=1&q=${Http.enc(q)}"

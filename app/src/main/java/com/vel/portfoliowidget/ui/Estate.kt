@@ -81,7 +81,15 @@ fun RealEstateScreen(data: AppData) {
                         fontSize = 13.sp,
                     )
                 } else {
-                    Text(if (hide) "•••" else eur(total), fontSize = 26.sp, fontWeight = FontWeight.Bold, fontFamily = Pro.Mono)
+                    // итог по каждой валюте — виден даже без курса
+                    val byCur = data.properties.groupBy { it.currency }.mapValues { (_, l) -> l.mapNotNull { equity(it, data) }.sum() }.filter { it.value > 0 }
+                    val noRate = data.properties.any { it.currency != "EUR" && equity(it, data) != null && equityEur(it, data) == null }
+                    if (byCur.keys.any { it != "EUR" }) byCur.forEach { (c, v) ->
+                        Text(if (hide) "•••" else money(v, c), fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFamily = Pro.Mono)
+                    }
+                    if (total > 0) Text((if (byCur.keys.any { it != "EUR" }) "≈ " else "") + (if (hide) "•••" else eur(total)), fontSize = if (byCur.keys.any { it != "EUR" }) 15.sp else 26.sp, fontWeight = FontWeight.Bold, fontFamily = Pro.Mono)
+                    if (noRate) Text("Курс рубля загружается — евро появятся после обновления.", fontSize = 11.sp, color = Pro.Warn)
+                    if (byCur.isEmpty()) Text("Стоимость пока не посчитана: укажите площадь и проверьте цену за м², или впишите цену покупки.", fontSize = 12.sp, color = Pro.Warn)
                     Text("ваша доля за вычетом ипотеки" + (data.rubPerEur?.takeIf { data.properties.any { p -> p.currency == "RUB" } }?.let { ", рубли по курсу ЦБ ${String.format(Locale.US, "%.2f", it)} ₽/€" } ?: ""), fontSize = 11.sp, color = Pro.Sub)
                     Spacer(Modifier.height(6.dp))
                     Text("Капитал всего (акции + недвижимость): " + if (hide) "•••" else eur(total + port), fontSize = 13.sp)
@@ -176,6 +184,13 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
                 }
             }
             p.found == null && p.error == null -> Text("Ищу адрес…", fontSize = 13.sp, color = Pro.Sub)
+            else -> Text(
+                when {
+                    p.area == null -> "Нет итоговой стоимости: впишите площадь в «✎ Изменить»."
+                    p.ppm.isEmpty() -> "Нет итоговой стоимости: нажмите «Проверить все источники» или впишите цену за м²."
+                    else -> "Нет итоговой стоимости: впишите цену покупки или свою оценку."
+                }, fontSize = 13.sp, color = Pro.Warn,
+            )
         }
         p.error?.let { Text(it, fontSize = 12.sp, color = Pro.Warn) }
         if (p.currency != "EUR" && !hide) est?.let { e -> toEurP(e.first, p, data)?.let { Text("≈ " + eur(it), fontSize = 12.sp, color = Pro.Sub) } }
