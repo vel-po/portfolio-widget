@@ -107,6 +107,9 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
     val est = Estate.estimate(p, data.pbk)
     ProCard(p.name.ifBlank { "Объект" }) {
         Text(p.found ?: p.address, fontSize = 12.sp, color = Pro.Sub)
+        listOfNotNull(p.rooms?.let { if (it == 0) "студия" else "$it-комн." }, p.area?.let { "${trimNum(it)} м²" }).takeIf { it.isNotEmpty() }?.let {
+            Text(it.joinToString(" · "), fontSize = 12.sp)
+        }
         listOfNotNull(p.municipality?.let { "община $it" }, p.country).takeIf { it.isNotEmpty() }?.let {
             Text(it.joinToString(" · "), fontSize = 11.sp, color = Pro.Sub)
         }
@@ -174,14 +177,18 @@ private fun PropertyCard(p: Property, data: AppData, hide: Boolean, onEdit: () -
                 text = {
                     Column {
                         Text("Откроется сайт. Найдите квартиры в вашем доме или рядом, похожей площади, и нажмите «Взять цену со страницы» — приложение посчитает среднюю цену за м². Повторяйте раз в месяц — будет видно, как меняется цена.", fontSize = 12.sp)
-                        val q = Uri.encode(Estate.cleanAddress(p.address))
+                        val rq = when (p.rooms) { null -> ""; 0 -> "студия "; else -> "${p.rooms}-к. квартира " }
+                        val q = Uri.encode(rq + Estate.cleanAddress(p.address))
+                        val cianRooms = p.rooms?.let { if (it == 0) "&room9=1" else "&room${it.coerceAtMost(6)}=1" } ?: ""
+                        val cianArea = p.area?.let { "&minarea=${(it * 0.8).toInt()}&maxarea=${(it * 1.2).toInt() + 1}" } ?: ""
+                        if (p.area == null || p.rooms == null) Text("Впишите площадь и комнаты в «✎ Изменить» — тогда цена считается только по похожим квартирам.", fontSize = 12.sp, color = Pro.Warn)
                         listOf(
                             "Авито" to "https://www.avito.ru/rossiya/kvartiry/prodam?q=$q",
-                            "ЦИАН" to "https://www.cian.ru/kupit-kvartiru/",
+                            "ЦИАН" to "https://www.cian.ru/cat.php?deal_type=sale&engine_version=2&offer_type=flat$cianRooms$cianArea",
                             "Домклик" to "https://domclick.ru/search?deal_type=sale&category=living&offer_type=flat",
                             "Яндекс Недвижимость" to "https://realty.yandex.ru/",
                         ).forEach { (name, url) ->
-                            TextButton(onClick = { pick = false; PriceBrowserActivity.open(ctx, p.id, url, name) }) { Text(name) }
+                            TextButton(onClick = { pick = false; PriceBrowserActivity.open(ctx, p.id, url, name, p.area, p.rooms) }) { Text(name) }
                         }
                     }
                 },

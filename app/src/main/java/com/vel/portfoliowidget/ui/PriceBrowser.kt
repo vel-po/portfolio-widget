@@ -29,17 +29,60 @@ import java.util.Locale
  */
 class PriceBrowserActivity : Activity() {
     companion object {
-        fun open(ctx: Context, propertyId: Long, url: String, source: String) {
+        fun open(ctx: Context, propertyId: Long, url: String, source: String, area: Double?, rooms: Int?) {
             ctx.startActivity(Intent(ctx, PriceBrowserActivity::class.java)
-                .putExtra("id", propertyId).putExtra("url", url).putExtra("source", source))
+                .putExtra("id", propertyId).putExtra("url", url).putExtra("source", source)
+                .putExtra("area", area ?: -1.0).putExtra("rooms", rooms ?: -1))
         }
 
-        /** Ищет на странице цены за м²: «123 456 ₽/м²», «123 456 ₽ за м²». */
+        /**
+         * Для каждой цены «… ₽/м²» на странице ищет карточку объявления вокруг неё
+         * и достаёт из карточки площадь и число комнат. Возвращает [[цена м², площадь, комнаты], …].
+         */
         private const val JS = """(function(){
-          var t=document.body?document.body.innerText:'';
-          var re=/(\d[\d \u00a0\u202f]{2,})\s*(?:₽|руб\.?)\s*(?:\/|за)\s*м/g, out=[], m;
-          while((m=re.exec(t))){var v=parseInt(m[1].replace(/[^\d]/g,''));if(v>5000&&v<10000000)out.push(v);}
-          return out.join(',');})()"""
+          var out=[], used=new Set();
+          var re=/(\d[\d \u00a0\u202f]{2,})\s*(?:₽|руб\.?)\s*(?:\/|за)\s*м/;
+          var els=document.querySelectorAll('body *');
+          for(var i=0;i<els.length;i++){
+            var el=els[i]; if(el.children.length>2) continue;
+            var t=el.textContent||''; if(t.length>80) continue;
+            var m=t.match(re); if(!m) continue;
+            var v=parseInt(m[1].replace(/[^\d]/g,'')); if(!(v>5000&&v<10000000)) continue;
+            var card=el, area=null, rooms=null;
+            for(var k=0;k<10&&card.parentElement;k++){
+              card=card.parentElement; var ct=(card.innerText||'');
+              if(ct.length>2500) break;
+              var clean=ct.replace(/(₽|руб\.?)\s*(\/|за)\s*м²?/g,' ');
+              var am=clean.match(/(\d{1,3}(?:[.,]\d{1,2})?)\s*м²/);
+              if(am){ area=parseFloat(am[1].replace(',','.'));
+                var rm=clean.match(/(\d)\s*-?\s*к(?:омн|\.|\s)/i); rooms=rm?parseInt(rm[1]):(/студи/i.test(clean)?0:null);
+                break; }
+            }
+            if(used.has(card)) continue; used.add(card);
+            out.push([v,area,rooms]);
+          }
+          if(out.length==0){
+            var t2=document.body?document.body.innerText:'', g=new RegExp(re.source,'g'), mm;
+            while((mm=g.exec(t2))){var x=parseInt(mm[1].replace(/[^\d]/g,''));if(x>5000&&x<10000000)out.push([x,null,null]);}
+          }
+          return JSON.stringify(out);})()"""
+
+        /** Похожие квартиры: те же комнаты и площадь ±25%; если мало — шире; если совсем мало — все. */
+        fun pick(rows: List<Triple<Double, Double?, Int?>>, area: Double?, rooms: Int?): Pair<List<Double>, String> {
+            fun sel(tol: Double, sameRooms: Boolean) = rows.filter { (_, a, r) ->
+                (area == null || (a != null && kotlin.math.abs(a / area - 1) <= tol)) &&
+                    (!sameRooms || rooms == null || r == rooms)
+            }.map { it.first }
+            val tries = listOf(
+                Triple(0.25, true, "те же комнаты, площадь ±25%"),
+                Triple(0.40, true, "те же комнаты, площадь ±40%"),
+                Triple(0.40, false, "площадь ±40%"),
+            )
+            if (area != null || rooms != null) for ((tol, same, label) in tries) {
+                val r = sel(tol, same); if (r.size >= 3) return r to label
+            }
+            return rows.map { it.first } to "все объявления на странице"
+        }
     }
 
     private lateinit var web: WebView
@@ -67,7 +110,17 @@ class PriceBrowserActivity : Activity() {
         val close = Button(this).apply { text = "Закрыть"; setOnClickListener { finish() } }
         take.setOnClickListener {
             web.evaluateJavascript(JS) { raw ->
-                val nums = raw.trim('"').split(',').mapNotNull { it.trim().toLongOrNull()?.toDouble() }.sorted()
+                val area = intent.getDoubleExtra("area", -1.0).takeIf { it > 0 }
+                val rooms = intent.getIntExtra("rooms", -1).takeIf { it >= 0 }
+                val rows = runCatching {
+                    val arr = org.json.JSONArray(org.json.JSONTokener(raw).nextValue() as String)
+                    (0 until arr.length()).map { i ->
+                        val r = arr.getJSONArray(i)
+                        Triple(r.getDouble(0), if (r.isNull(1)) null else r.getDouble(1), if (r.isNull(2)) null else r.getInt(2))
+                    }
+                }.getOrDefault(emptyList())
+                val (picked, how) = pick(rows, area, rooms)
+                val nums = picked.sorted()
                 if (nums.size < 2) {
                     Toast.makeText(this, "На странице не видно цен за м². Откройте список объявлений и прокрутите.", Toast.LENGTH_LONG).show()
                     return@evaluateJavascript
@@ -76,7 +129,7 @@ class PriceBrowserActivity : Activity() {
                 val cut = (nums.size * 0.1).toInt()
                 val core = nums.subList(cut, nums.size - cut).ifEmpty { nums }
                 val median = core[core.size / 2]
-                val note = "$source, ${nums.size} объявл., " + SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date())
+                val note = "$source, ${nums.size} из ${rows.size} объявл. ($how), " + SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date())
                 Store.edit(this) { d ->
                     d.copy(properties = d.properties.map { p ->
                         if (p.id != id) p else p.copy(ppm = p.ppm + Point(System.currentTimeMillis(), median), ppmNote = note, error = null)
